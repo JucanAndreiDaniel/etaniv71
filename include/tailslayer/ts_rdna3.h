@@ -137,6 +137,24 @@ static inline void ts_r3_vop2(ts_r3_buf_t *b, uint32_t op, uint32_t vdst, uint32
     ts_r3_emit(b, ((op & 0x3Fu) << 25) | ((vdst & 0xFFu) << 17) | ((vsrc1 & 0xFFu) << 9) | (src0 & 0x1FFu));
 }
 
+/* VOPD (64-bit dual-issue): dw0 = 110010 opx:4 opy:5 vsrcx1:8 srcx0:9,
+ *                           dw1 = vdstx:8 vdsty[7:1]:7 vsrcy1:8 srcy0:9
+ * Note: vdstx and vdsty must have opposite parity (bit 0 of vdsty is !bit0(vdstx)). */
+static inline void ts_r3_vopd(ts_r3_buf_t *b,
+                              uint32_t opx, uint32_t vdstx, uint32_t srcx0, uint32_t vsrcx1,
+                              uint32_t opy, uint32_t vdsty, uint32_t srcy0, uint32_t vsrcy1)
+{
+    ts_r3_emit(b, (0x32u << 26) | ((opx & 0xFu) << 22) | ((opy & 0x1Fu) << 17) |
+                  ((vsrcx1 & 0xFFu) << 9) | (srcx0 & 0x1FFu));
+    ts_r3_emit(b, ((vdstx & 0xFFu) << 24) | (((vdsty >> 1) & 0x7Fu) << 17) |
+                  ((vsrcy1 & 0xFFu) << 9) | (srcy0 & 0x1FFu));
+}
+
+/* GFX11 scheduling/hint SOPP instructions */
+static inline void ts_r3_nop(ts_r3_buf_t *b, uint16_t count)       { (void)ts_r3_sopp(b, 0u, (int16_t)count); }
+static inline void ts_r3_clause(ts_r3_buf_t *b, uint16_t n_insns)  { (void)ts_r3_sopp(b, 5u, (int16_t)(n_insns > 0 ? n_insns - 1u : 0u)); }
+static inline void ts_r3_delay_alu(ts_r3_buf_t *b, uint16_t imm16) { (void)ts_r3_sopp(b, 7u, (int16_t)imm16); }
+
 /* GLOBAL (64-bit): dw0 = 110111 . op:7 10 slc:1 glc:1 dlc:1 offset:13, dw1 = vdst:8 sve:1 saddr:7 data:8 addr:8 */
 static inline void ts_r3_global(ts_r3_buf_t *b, uint32_t op, uint32_t vdst, uint32_t vaddr,
                                 uint32_t vdata, uint32_t saddr, int32_t offset,
@@ -147,6 +165,27 @@ static inline void ts_r3_global(ts_r3_buf_t *b, uint32_t op, uint32_t vdst, uint
                   ((uint32_t)offset & 0x1FFFu));
     ts_r3_emit(b, ((vdst & 0xFFu) << 24) | ((saddr & 0x7Fu) << 16) |
                   ((vdata & 0xFFu) << 8) | (vaddr & 0xFFu));
+}
+
+/* Minimal 1-instruction wave32 kernel (s_endpgm) for dispatch-overhead microbenchmarks */
+static inline int ts_rdna3_emit_noop_kernel(uint32_t *code, int max_dw)
+{
+    ts_r3_buf_t b = { code, max_dw, 0 };
+    (void)ts_r3_sopp(&b, 48u, 0); /* s_endpgm */
+    return b.pos;
+}
+
+/* Minimal wave32 kernel that writes 0xC0DE0001 to s[0:1] */
+static inline int ts_rdna3_emit_stamp_kernel(uint32_t *code, int max_dw)
+{
+    ts_r3_buf_t b = { code, max_dw, 0 };
+    ts_r3_vop1(&b, 1u, 0u, TS_R3_IMM0);               /* v0 = 0 */
+    ts_r3_sop1_lit(&b, 0u, 4u, 0xC0DE0001u);          /* s4 = 0xC0DE0001 */
+    ts_r3_vop1(&b, 1u, 1u, 4u);                       /* v1 = s4 */
+    ts_r3_global(&b, 26u, 0u, 0u, 1u, 0u, 0, 0u, 1u, 0u); /* global_store_b32 v0, v1, s[0:1] glc */
+    ts_r3_sopk(&b, 24u, TS_R3_NULL, 0u);              /* s_waitcnt_vscnt null, 0 */
+    (void)ts_r3_sopp(&b, 48u, 0);                     /* s_endpgm */
+    return b.pos;
 }
 
 /*

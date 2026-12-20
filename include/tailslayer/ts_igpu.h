@@ -309,6 +309,7 @@ struct ts_amdgpu_info_device {
 #define TS_PM4_NOP             0x10u
 #define TS_PM4_DISPATCH_DIRECT 0x15u
 #define TS_PM4_WRITE_DATA      0x37u
+#define TS_PM4_WAIT_REG_MEM    0x3Cu
 #define TS_PM4_EVENT_WRITE     0x46u
 #define TS_PM4_RELEASE_MEM     0x49u
 #define TS_PM4_ACQUIRE_MEM     0x58u
@@ -763,12 +764,27 @@ static inline void ts_pm4_cs_flush(ts_pm4_ib_t *ib)
     ts_pm4_emit(ib, TS_GFX10_EVENT_CS_PARTIAL);
 }
 
-static inline void ts_pm4_dispatch_w32(ts_pm4_ib_t *ib,
-                                       uint64_t shader_va,
-                                       uint64_t kernarg_va,
-                                       uint32_t vgprs,
-                                       uint32_t workgroups,
-                                       uint32_t local_x)
+static inline void ts_pm4_wait_reg_mem(ts_pm4_ib_t *ib,
+                                       uint64_t poll_va,
+                                       uint32_t ref,
+                                       uint32_t mask,
+                                       uint32_t poll_interval)
+{
+    /* mem_space=1 (bit 4), function=3 EQ (bits 2:0) -> 0x13 */
+    ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_WAIT_REG_MEM, 6u));
+    ts_pm4_emit(ib, 0x00000013u);
+    ts_pm4_emit(ib, (uint32_t)(poll_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(poll_va >> 32));
+    ts_pm4_emit(ib, ref);
+    ts_pm4_emit(ib, mask);
+    ts_pm4_emit(ib, poll_interval);
+}
+
+static inline void ts_pm4_dispatch_w32_setup(ts_pm4_ib_t *ib,
+                                             uint64_t shader_va,
+                                             uint64_t kernarg_va,
+                                             uint32_t vgprs,
+                                             uint32_t local_x)
 {
     uint32_t gran  = (vgprs > 0u) ? ((vgprs - 1u) / 8u) : 0u;
     uint32_t rsrc1 = TS_GFX10_RSRC1_BASE | (0xC0u << 12) | (gran & 0x3Fu);
@@ -786,22 +802,39 @@ static inline void ts_pm4_dispatch_w32(ts_pm4_ib_t *ib,
     ts_pm4_set_sh2(ib, TS_SH_COMPUTE_USER_DATA_0,
                    (uint32_t)(kernarg_va & 0xFFFFFFFFULL),
                    (uint32_t)(kernarg_va >> 32));
+}
+
+static inline void ts_pm4_dispatch_w32_go(ts_pm4_ib_t *ib, uint32_t workgroups)
+{
     ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_DISPATCH_DIRECT, 4u));
     ts_pm4_emit(ib, workgroups);
     ts_pm4_emit(ib, 1u);
     ts_pm4_emit(ib, 1u);
     ts_pm4_emit(ib, TS_GFX10_DISPATCH_W32);
+}
+
+static inline void ts_pm4_dispatch_w32(ts_pm4_ib_t *ib,
+                                       uint64_t shader_va,
+                                       uint64_t kernarg_va,
+                                       uint32_t vgprs,
+                                       uint32_t workgroups,
+                                       uint32_t local_x)
+{
+    ts_pm4_dispatch_w32_setup(ib, shader_va, kernarg_va, vgprs, local_x);
+    ts_pm4_dispatch_w32_go(ib, workgroups);
     ts_pm4_cs_flush(ib);
 }
 
 /* ---- Command submission & completion wait ---- */
 
-static inline int ts_igpu_submit(ts_igpu_t *g,
-                                 uint32_t ip_type,
-                                 uint32_t ring,
-                                 int ib_slot,
-                                 uint32_t ib_dwords,
-                                 uint32_t ib_flags)
+static inline int ts_igpu_submit_at(ts_igpu_t *g,
+                                    uint32_t ip_type,
+                                    uint32_t ring,
+                                    int ib_slot,
+                                    uint64_t ib_byte_off,
+                                    uint32_t ib_dwords,
+                                    uint32_t ib_flags,
+                                    uint64_t *out_seq)
 {
     struct ts_amdgpu_cs_chunk chunks[2];
     uint64_t chunk_ptrs[2];
@@ -826,7 +859,7 @@ static inline int ts_igpu_submit(ts_igpu_t *g,
 
     memset(&ib_chunk, 0, sizeof(ib_chunk));
     ib_chunk.flags       = ib_flags;
-    ib_chunk.va_start    = g->bos[ib_slot].gpu_va;
+    ib_chunk.va_start    = g->bos[ib_slot].gpu_va + ib_byte_off;
     ib_chunk.ib_bytes    = ib_dwords * 4u;
     ib_chunk.ip_type     = ip_type;
     ib_chunk.ip_instance = 0;
@@ -862,17 +895,30 @@ static inline int ts_igpu_submit(ts_igpu_t *g,
         return -1;
     }
     g->last_seq = cs.out.handle;
+    if (out_seq != NULL)
+        *out_seq = cs.out.handle;
     return 0;
 }
 
-static inline int ts_igpu_wait_cs(ts_igpu_t *g, uint32_t ip_type, uint32_t ring, uint64_t timeout_ms)
+static inline int ts_igpu_submit(ts_igpu_t *g,
+                                 uint32_t ip_type,
+                                 uint32_t ring,
+                                 int ib_slot,
+                                 uint32_t ib_dwords,
+                                 uint32_t ib_flags)
+{
+    return ts_igpu_submit_at(g, ip_type, ring, ib_slot, 0ULL, ib_dwords, ib_flags, NULL);
+}
+
+static inline int ts_igpu_wait_cs_seq(ts_igpu_t *g, uint32_t ip_type, uint32_t ring,
+                                      uint64_t seq, uint64_t timeout_ms)
 {
     union ts_amdgpu_wait_cs w;
-    if (g->last_seq == 0)
+    if (seq == 0)
         return 0;
 
     memset(&w, 0, sizeof(w));
-    w.in.handle      = g->last_seq;
+    w.in.handle      = seq;
     w.in.timeout     = ts_igpu_now_ns() + timeout_ms * 1000000ULL;
     w.in.ip_type     = ip_type;
     w.in.ip_instance = 0;
@@ -888,6 +934,11 @@ static inline int ts_igpu_wait_cs(ts_igpu_t *g, uint32_t ip_type, uint32_t ring,
         return -1;
     }
     return 0;
+}
+
+static inline int ts_igpu_wait_cs(ts_igpu_t *g, uint32_t ip_type, uint32_t ring, uint64_t timeout_ms)
+{
+    return ts_igpu_wait_cs_seq(g, ip_type, ring, g->last_seq, timeout_ms);
 }
 
 #endif /* TAILSLAYER_TS_IGPU_H */

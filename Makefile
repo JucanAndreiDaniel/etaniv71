@@ -23,9 +23,9 @@ XCC_DIR = build/xcc
 
 default: gcc
 
-gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example $(GCC_DIR)/igpu_probe $(GCC_DIR)/igpu_trefi
+gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example $(GCC_DIR)/igpu_probe $(GCC_DIR)/igpu_trefi $(GCC_DIR)/igpu_uarch
 
-xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example $(XCC_DIR)/igpu_probe $(XCC_DIR)/igpu_probe_standalone $(XCC_DIR)/igpu_trefi $(XCC_DIR)/igpu_trefi_standalone
+xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example $(XCC_DIR)/igpu_probe $(XCC_DIR)/igpu_probe_standalone $(XCC_DIR)/igpu_trefi $(XCC_DIR)/igpu_trefi_standalone $(XCC_DIR)/igpu_uarch $(XCC_DIR)/igpu_uarch_standalone
 
 all: gcc xcc
 
@@ -46,6 +46,9 @@ $(GCC_DIR)/igpu_probe: src/igpu_probe.c include/tailslayer/ts_igpu.h include/tai
 
 $(GCC_DIR)/igpu_trefi: src/igpu_trefi.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(GCC_DIR)
 	$(CC) $(CFLAGS) src/igpu_trefi.c -o $@ -lm
+
+$(GCC_DIR)/igpu_uarch: src/igpu_uarch.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(GCC_DIR)
+	$(CC) $(CFLAGS) src/igpu_uarch.c -o $@ -lm
 
 $(XCC_DIR)/trefi_probe: src/trefi_probe.c include/tailslayer/ts_hw.h | $(XCC_DIR)
 	$(XCC) $(XCCFLAGS) src/trefi_probe.c -o $@ -lm
@@ -70,6 +73,12 @@ $(XCC_DIR)/igpu_trefi: src/igpu_trefi.c include/tailslayer/ts_rdna3.h include/ta
 
 $(XCC_DIR)/igpu_trefi_standalone: src/igpu_trefi.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
 	$(XCC) $(XCCFLAGS) --standalone src/igpu_trefi.c -o $@ -lm
+
+$(XCC_DIR)/igpu_uarch: src/igpu_uarch.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) src/igpu_uarch.c -o $@ -lm
+
+$(XCC_DIR)/igpu_uarch_standalone: src/igpu_uarch.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) --standalone src/igpu_uarch.c -o $@ -lm
 
 clean:
 	rm -rf build
