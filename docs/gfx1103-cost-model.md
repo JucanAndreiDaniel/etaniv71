@@ -187,9 +187,76 @@ a single 32-bit word in uncached GTT memory — **completely bypassing the Linux
 
 ---
 
-## 7. Suggested `:rdna-apu` / `phoenix-rdna` Calibration Values for `xspe`
+## 7. Pipeline Execution-Unit Stall Hierarchy, Cross-Unit Hazards & Accelerators
 
-Normalized to `10 ns` = `1` unit (matching `xspe`'s `src/isa/rdna/cost.lisp` relative scale where `:rdna-acquire-gl0-shader = 12` corresponds to `~135 ns`):
+Measured via `src/igpu_pipe.c` at full boost (`sclk = 2.67–2.73 GHz`, 1 wave32 unless noted, verified identical to within `0.03 cyc` between `gcc` and `xspe` `tools/xcc --standalone`).
+
+### 7.1 Execution-Unit Latency & Pipeline Stall Ranking (Worst -> Best)
+
+| Pipe / Op | 1-Wave Measured (`cyc/op`) | Wall Time (`ns`) | Rate / Notes |
+| --- | --- | --- | --- |
+| LDS `ds_load_b32 + wait` (32-way bank conflict) | **`65.60`** | `24.05` | **+30.4 cyc (+1.86x)** bank-conflict penalty |
+| LDS `ds_load_b32 + wait` (32-bank clean) | `35.21` | `12.90` | Baseline round-trip LDS load + `lgkmcnt(0)` |
+| FP64 `v_fma_f64` (dep chain) | **`38.02`** | `13.96` | Extreme staller; avoid in hot shaders |
+| FP64 `v_add_f64` / `v_mul_f64` / `v_fma_f64` (4-way) | **`32.60–32.85`** | `11.96–12.02` | **1/32 rate** (~12.5x slower than FP32) |
+| WMMA `v_wmma_f32_16x16x16_f16` | `34.04` | `12.48` | **4096 FMAs / 34 cyc = 120.3 FMAs/cyc/wave** |
+| TRANS `v_rcp_f32` (dep chain) | `10.07` | `3.69` | SFU dependent chain latency |
+| VALU `v_mul_lo_u32` (dep chain) | **`8.25`** | `3.02` | **Quarter-rate integer multiply pipe!** |
+| VALU `v_mul_lo_u32` (4-way indep) | **`5.55`** | `2.04` | **2.2x slower than `v_add_nc_u32`/`v_fma_f32`** |
+| TRANS `v_rcp/sqrt/exp/sin_f32` (4-way indep) | **`5.20–5.22`** | `1.91` | **1/4-rate SFU pipe** (identical rate to `v_mul_lo_u32`) |
+| VALU `v_fma_f32` (dep chain) | `5.35` | `1.97` | 4–5 cycle VALU forwarding latency |
+| SALU `s_mul_i32` (dep / 4-way indep) | `4.29` / `3.53` | `1.58` / `1.30` | Multi-cycle scalar multiply |
+| ACCEL `v_permlane16_b32` (cross-lane) | `3.40` | `1.25` | **10.4x faster than LDS** for 16-lane shuffle |
+| SALU `s_add_u32` (dep chain) | `3.33` | `1.22` | Full-rate scalar ALU |
+| ACCEL `v_pk_fma_f16` / `v_dot2_f32_f16` (4-way) | **`2.63–2.64`** | `0.97–0.99` | **Full-rate 2x FP16/inst** (2x FP32 throughput) |
+| ACCEL `v_perm_b32` / `v_bfe_u32` / `v_sad_u32` (4-way) | **`2.54–2.60`** | `0.94–0.97` | **Full-rate** byte-crossbar, bitfield extract & 4x u8 SAD |
+| ACCEL DPP16 `v_add_nc_u32_dpp` (quad_perm) | **`2.51`** | `0.94` | **Zero-penalty cross-lane shuffle (14x faster than LDS!)** |
+| VALU `v_add_nc_u32` / `v_fma_f32` (4-way indep) | `2.42–2.61` | `0.89–0.97` | Full-rate baseline VALU |
+
+### 7.2 Cross-Unit & Register-File Pipeline Hazard Matrix (1 Wave32 @ 2.73 GHz)
+
+| Hazard / Dependency Pattern | Measured (`cyc/step`) | Wall (`ns`) | Pipeline Stall Impact |
+| --- | --- | --- | --- |
+| **VALU -> SALU** (`v_add -> v_readfirstlane -> s_add`) | **`29.18`** | `10.69` | **~24-cycle cross-pipe drain stall (#1 hidden killer)** |
+| **VALU -> VCC -> SALU** (`v_cmp_lt_u32 -> s_and vcc_lo`) | **`27.10`** | `9.93` | **~22-cycle VCC cross-pipe stall** |
+| **TRANS -> VALU** (`v_rcp_f32 -> v_add_f32`) | **`15.20`** | `5.57` | ~10-cycle SFU->VALU forwarding stall (`s_delay_alu` neutral at 2.73 GHz) |
+| **Scalar branch** (`s_cmp + s_cbranch_scc1` untaken / `s_branch` taken) | **`11.43` / `11.26`** | `4.21` / `4.15` | **4.5x slower than `v_cndmask_b32` predication** |
+| **SALU -> VALU** (`s_add s8 -> v_add v2, s8, v3`) | **`10.44`** | `3.84` | ~5-cycle constant-bus / SALU->VALU hazard |
+| **EXEC mask write -> VALU** (`s_or exec_lo -> v_add`) | **`9.45`** | `3.48` | ~7-cycle EXEC scoreboard stall |
+| **VALU RAW distance sweep** (`d = 0, 1, 2, 3` indep chains) | `5.11 -> 3.13 -> 2.68 -> 2.47` | `1.89 -> 0.92` | **Proves exact 4–5 cycle VALU pipeline depth** (`d >= 3` hides 100%) |
+| **VGPR 4-bank conflict** (all 3 srcs bank 0 vs banks 0–3) | `2.93` vs `2.52` | `1.08` vs `0.94` | **+0.41 cyc (+16%)** bank-conflict stall on 3-src FMA |
+
+### 7.3 Multi-Wave Occupancy Stall Hiding (`1 .. 16` Wave32 / Workgroup, 1 WGP = 4 SIMDs)
+
+| Execution Pipe (4-way indep) | `1w` | `2w` | `4w` | `8w` | `16w` | Architectural Interpretation |
+| --- | --- | --- | --- | --- | --- | --- |
+| VALU `v_fma_f32` | `4.1` | `4.0` | `3.8` | `3.5` | `5.6` | Scales across all 4 SIMDs; saturates past 8 waves/WGP |
+| MUL32 `v_mul_lo_u32` | `7.0` | `6.9` | `6.7` | `9.7` | `17.0` | Quarter-rate pipe saturates at 4 waves (1 wave/SIMD) |
+| TRANS `v_rcp_f32` | `6.6` | `6.6` | `6.3` | `9.2` | `16.6` | Quarter-rate SFU mirrors `v_mul_lo_u32` identically |
+| FP64 `v_fma_f64` | `32.5` | `32.5` | `32.5` | `64.0` | `127.6` | 1/32-rate pipe: flat through 4 waves (1/SIMD), then linear 2x per doubling |
+
+### 7.4 Undocumented Opcode Decoder Behavior & PM4 `PKT3_DMA_DATA` Accelerator
+
+- **Undocumented `VOPD` slots (non-trapping on GFX1103):**
+  - `VOPD opy in {14, 15, 19..31}`: executes `opx` normally and silently writes `0x00000000` to `vdsty` without trapping (though standard `v_dual_mov_b32 vdsty, 0` is preferred for portability).
+  - `VOPD opx in {14, 15}`: full 64-bit dual no-op (`vdstx` and `vdsty` untouched, no trap).
+  - Single-issue undocumented gaps in `VOP2` (e.g. `op=0`), `VOP1`, `SOP1`, and `SMEM` **trigger hardware illegal-instruction traps** (halting the wave and forcing a compute-ring reset) — never probe or emit unlisted single-issue opcodes.
+- **Zero-Shader Compute-Ring `PKT3_DMA_DATA` (`0x50`) Accelerator (`src/igpu_pipe.c` Section 4):**
+
+| Transfer Size | Zero-Shader Fill (`PKT3_DMA_DATA`) | Zero-Shader Copy (`PKT3_DMA_DATA`) |
+| --- | --- | --- |
+| `4 KiB` | `2.12–2.24 us` (`1.8–1.9 GB/s`) | **`0.88 us`** (`4.6 GB/s`) — faster than shader launch! |
+| `64 KiB` | `2.77–3.01 us` (`21.8–23.7 GB/s`) | `1.76 us` (`37.2 GB/s`) |
+| `256 KiB` | `6.81–7.05 us` (`37.2–38.5 GB/s`) | **`2.28–3.01 us` (`87.2–114.8 GB/s` L2-resident!)** |
+| `1024 KiB` | **`16.47–18.56 us` (`56.5–63.7 GB/s`)** | **`16.83–18.39 us` (`57.0–62.3 GB/s`)** |
+
+**Takeaway for `xspe`:** Use `PKT3_DMA_DATA` directly inside the compute IB for fills and copies instead of switching to `AMDGPU_HW_IP_DMA` (`:copy` ring switch cost + semaphore) or launching a copy compute shader — it achieves `0.88 us` at `4 KiB`, `114.8 GB/s` inside L2 (`256 KiB`), and `63.7 GB/s` saturating Phoenix DRAM (`1 MiB`) with zero ring switches.
+
+---
+
+## 8. Suggested `:rdna-apu` / `phoenix-rdna` Calibration Values for `xspe`
+
+Normalized to `~11 ns` = `1` unit for barriers/launches (matching `xspe`'s `src/isa/rdna/cost.lisp` relative scale where `:rdna-acquire-gl0-shader = 12` corresponds to `~135 ns`), plus opcode relative weights normalized to full-rate `v_add_nc_u32 = 1.0`:
 
 ```lisp
 ;; Measured GFX1103 (Radeon 780M Phoenix APU) barrier & launch calibration
@@ -200,7 +267,22 @@ Normalized to `10 ns` = `1` unit (matching `xspe`'s `src/isa/rdna/cost.lisp` rel
    (:rdna-acquire-gl2        :cost 25  :domains (:color :depth :texture :shader :vertex :copy)) ; 251 ns clean / up to 1270 ns dirty
    (:rdna-release-host       :cost 74  :domains (:host))          ; measured 803-814 ns (EOP TS)
    (:rdna-dispatch-nosync    :cost 11  :domains (:compute))       ; measured 120 ns MEC floor
+   (:rdna-dma-data-4k        :cost 80  :domains (:copy))          ; measured 880 ns PKT3_DMA_DATA 4 KiB copy
    (:rdna-doorbell-launch    :cost 100 :domains (:host :compute)) ; measured 1.10 us WAIT_REG_MEM -> shader -> ack
    (:rdna-cs-spin-launch     :cost 3200 :domains (:host))         ; measured 35.3 us AMDGPU_CS + spin
    (:rdna-cs-wait-launch     :cost 16000 :domains (:host)))       ; measured 180 us AMDGPU_CS + WAIT_CS
+
+;; Measured GFX1103 opcode pipeline weights (relative to full-rate VALU = 1.0, @ 2.73 GHz):
+;;   v_dual_* (VOPD, per op): 0.46   (2.16x-2.24x dual-issue speedup)
+;;   v_add/fma/perm/bfe/sad/pk_fma_f16/dot2/dpp16: 1.00 (2.42-2.64 cyc, depth=4-5)
+;;   v_permlane16_b32:        1.35   (3.40 cyc; 10x faster than LDS)
+;;   v_rcp/sqrt/exp/sin_f32:  2.10   (5.20 cyc 4-way, 10.1 cyc dep; 1/4-rate SFU)
+;;   v_mul_lo_u32:            2.25   (5.55 cyc 4-way, 8.25 cyc dep; 1/4-rate INT32 mul!)
+;;   exec_write -> VALU:      3.80   (9.45 cyc hazard)
+;;   salu -> VALU:            4.20   (10.44 cyc constant-bus hazard)
+;;   s_cbranch / s_branch:    4.50   (11.3 cyc; prefer v_cndmask_b32 predication!)
+;;   v_cmp/readfirstlane->s: 11.20   (27.1-29.2 cyc VALU->SALU cross-pipe stall!)
+;;   v_add/mul/fma_f64:      13.10   (32.6-38.0 cyc; 1/32-rate FP64)
+;;   ds_load_b32 (clean):    14.10   (35.2 cyc; 65.6 cyc = 26.2x on 32-way conflict!)
+;;   v_wmma_f32_16x16x16:    13.60   (34.0 cyc total for 4096 FMAs = 0.0033 per FMA)
 ```

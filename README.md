@@ -11,7 +11,8 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 - `src/igpu_probe.c` — Direct iGPU writer & DRAM buffer probe (submits PM4 compute-ring writes + EOP GPU clock timestamps to VRAM/GTT BOs and optionally runs CPU `clflush` latency probes on the mapped iGPU BO).
 - `src/igpu_trefi.c` — Pure iGPU-native DRAM refresh (`tREFI`) probe dispatching the hand-assembled RDNA 3 kernel directly on a Radeon CU (supports `--domain vram|gtt`, `--clock realtime|cycles`, `--capture-all` local-median detrending, `--debounce-us`).
 - `src/igpu_uarch.c` — GFX1103 microarchitecture, undocumented register/message audit (`HW_REG(0..63)`, `S_SENDMSG_RTN_B64(0x80..0x8F)`), ALU/VOPD/`s_delay_alu`/memory-hierarchy microbenchmarks, PM4 barrier costs, dispatch bubble-reducers, `PKT3_WAIT_REG_MEM` zero-ioctl doorbell, and submission-stride scaling (`K = 1..16384`, `N = 1..256`).
-- `docs/gfx1103-cost-model.md` — Empirical AMD Phoenix / Radeon 780M (`0x15bf`, GC 11.0) cost-model calibration notes for `xspe` (`src/isa/rdna/cost.lisp`).
+- `src/igpu_pipe.c` — GFX1103 pipeline stall hierarchy (SALU, VALU, MUL32, TRANS SFU, FP64, WMMA, DPP16, `v_perm_b32`/`v_bfe_u32`/`v_sad_u32`, LDS bank conflicts), cross-unit hazards (`VALU->SALU`, `VALU->VCC->SALU`, `SALU->VALU`, `EXEC`, VGPR 4-bank conflicts, branches), multi-wave occupancy hiding (`1..16` waves), undocumented `VOPD` slot behavior, and zero-shader `PKT3_DMA_DATA` fill/copy accelerator.
+- `docs/gfx1103-cost-model.md` — Empirical AMD Phoenix / Radeon 780M (`0x15bf`, GC 11.0) cost-model & pipeline calibration notes for `xspe` (`src/isa/rdna/cost.lisp`).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -55,6 +56,10 @@ make all
 # GFX1103 uarch, undocumented HW_REG/SENDMSG, PM4 bubble-reducers & submit stride suite
 ./build/gcc/igpu_uarch
 ./build/xcc/igpu_uarch_standalone
+
+# GFX1103 pipeline stall hierarchy, cross-unit hazards, occupancy & accelerators
+./build/gcc/igpu_pipe
+./build/xcc/igpu_pipe_standalone
 ```
 
 ## xspe `tools/xcc` additions

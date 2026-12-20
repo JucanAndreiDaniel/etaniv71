@@ -312,6 +312,7 @@ struct ts_amdgpu_info_device {
 #define TS_PM4_WAIT_REG_MEM    0x3Cu
 #define TS_PM4_EVENT_WRITE     0x46u
 #define TS_PM4_RELEASE_MEM     0x49u
+#define TS_PM4_DMA_DATA        0x50u
 #define TS_PM4_ACQUIRE_MEM     0x58u
 #define TS_PM4_SET_SH_REG      0x76u
 #define TS_PM4_NOP_1DW         0xFFFF1000u
@@ -780,15 +781,41 @@ static inline void ts_pm4_wait_reg_mem(ts_pm4_ib_t *ib,
     ts_pm4_emit(ib, poll_interval);
 }
 
-static inline void ts_pm4_dispatch_w32_setup(ts_pm4_ib_t *ib,
-                                             uint64_t shader_va,
-                                             uint64_t kernarg_va,
-                                             uint32_t vgprs,
-                                             uint32_t local_x)
+static inline void ts_pm4_dma_fill(ts_pm4_ib_t *ib, uint64_t dst_va, uint32_t fill_val, uint32_t bytes)
 {
-    uint32_t gran  = (vgprs > 0u) ? ((vgprs - 1u) / 8u) : 0u;
-    uint32_t rsrc1 = TS_GFX10_RSRC1_BASE | (0xC0u << 12) | (gran & 0x3Fu);
-    uint32_t rsrc2 = 0x00000084u; /* USER_SGPR_COUNT=2 | ENABLE_SGPR_WORKGROUP_ID_X */
+    /* PKT3_DMA_DATA: CP_SYNC(31) | SRC_SEL=DATA(2<<29) | DST_SEL=MEM(0<<20) */
+    ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_DMA_DATA, 6u));
+    ts_pm4_emit(ib, (1u << 31) | (2u << 29));
+    ts_pm4_emit(ib, fill_val);
+    ts_pm4_emit(ib, 0u);
+    ts_pm4_emit(ib, (uint32_t)(dst_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(dst_va >> 32));
+    ts_pm4_emit(ib, bytes & 0x03FFFFFFu);
+}
+
+static inline void ts_pm4_dma_copy(ts_pm4_ib_t *ib, uint64_t dst_va, uint64_t src_va, uint32_t bytes)
+{
+    /* PKT3_DMA_DATA: CP_SYNC(31) | SRC_SEL=MEM(0<<29) | DST_SEL=MEM(0<<20) */
+    ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_DMA_DATA, 6u));
+    ts_pm4_emit(ib, (1u << 31));
+    ts_pm4_emit(ib, (uint32_t)(src_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(src_va >> 32));
+    ts_pm4_emit(ib, (uint32_t)(dst_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(dst_va >> 32));
+    ts_pm4_emit(ib, bytes & 0x03FFFFFFu);
+}
+
+static inline void ts_pm4_dispatch_w32_setup_lds(ts_pm4_ib_t *ib,
+                                                 uint64_t shader_va,
+                                                 uint64_t kernarg_va,
+                                                 uint32_t vgprs,
+                                                 uint32_t local_x,
+                                                 uint32_t lds_bytes)
+{
+    uint32_t gran     = (vgprs > 0u) ? ((vgprs - 1u) / 8u) : 0u;
+    uint32_t rsrc1    = TS_GFX10_RSRC1_BASE | (0xC0u << 12) | (gran & 0x3Fu);
+    uint32_t lds_gran = (lds_bytes + 511u) / 512u; /* 128-dword = 512-byte blocks in bits [23:15] */
+    uint32_t rsrc2    = 0x00000084u | ((lds_gran & 0x1FFu) << 15);
 
     ts_pm4_set_sh2(ib, TS_SH_COMPUTE_PGM_LO,
                    (uint32_t)((shader_va >> 8) & 0xFFFFFFFFULL),
@@ -802,6 +829,15 @@ static inline void ts_pm4_dispatch_w32_setup(ts_pm4_ib_t *ib,
     ts_pm4_set_sh2(ib, TS_SH_COMPUTE_USER_DATA_0,
                    (uint32_t)(kernarg_va & 0xFFFFFFFFULL),
                    (uint32_t)(kernarg_va >> 32));
+}
+
+static inline void ts_pm4_dispatch_w32_setup(ts_pm4_ib_t *ib,
+                                             uint64_t shader_va,
+                                             uint64_t kernarg_va,
+                                             uint32_t vgprs,
+                                             uint32_t local_x)
+{
+    ts_pm4_dispatch_w32_setup_lds(ib, shader_va, kernarg_va, vgprs, local_x, 0u);
 }
 
 static inline void ts_pm4_dispatch_w32_go(ts_pm4_ib_t *ib, uint32_t workgroups)

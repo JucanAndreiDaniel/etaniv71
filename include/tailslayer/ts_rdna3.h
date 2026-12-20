@@ -137,6 +137,44 @@ static inline void ts_r3_vop2(ts_r3_buf_t *b, uint32_t op, uint32_t vdst, uint32
     ts_r3_emit(b, ((op & 0x3Fu) << 25) | ((vdst & 0xFFu) << 17) | ((vsrc1 & 0xFFu) << 9) | (src0 & 0x1FFu));
 }
 
+/* VOPC: 0111110 op:8 vsrc1:8 src0:9 */
+static inline void ts_r3_vopc(ts_r3_buf_t *b, uint32_t op, uint32_t src0, uint32_t vsrc1)
+{
+    ts_r3_emit(b, (0x3Eu << 25) | ((op & 0xFFu) << 17) | ((vsrc1 & 0xFFu) << 9) | (src0 & 0x1FFu));
+}
+
+/* VOP3A (64-bit): dw0 = 110101 op:10 clmp:1 opsel:4 abs:3 vdst:8, dw1 = neg:3 omod:2 src2:9 src1:9 src0:9 */
+static inline void ts_r3_vop3a(ts_r3_buf_t *b, uint32_t op, uint32_t vdst,
+                               uint32_t src0, uint32_t src1, uint32_t src2)
+{
+    ts_r3_emit(b, (0x35u << 26) | ((op & 0x3FFu) << 16) | (vdst & 0xFFu));
+    ts_r3_emit(b, ((src2 & 0x1FFu) << 18) | ((src1 & 0x1FFu) << 9) | (src0 & 0x1FFu));
+}
+
+/* VOP3P (64-bit): dw0 = 11001100 . op:7 clmp:1 opsel_hi2:1 opsel:3 neg_hi:3 vdst:8,
+ *                 dw1 = neg:3 opsel_hi:2 src2:9 src1:9 src0:9 */
+static inline void ts_r3_vop3p(ts_r3_buf_t *b, uint32_t op, uint32_t vdst,
+                               uint32_t src0, uint32_t src1, uint32_t src2)
+{
+    ts_r3_emit(b, (0xCCu << 24) | ((op & 0x7Fu) << 16) | (vdst & 0xFFu));
+    ts_r3_emit(b, ((src2 & 0x1FFu) << 18) | ((src1 & 0x1FFu) << 9) | (src0 & 0x1FFu));
+}
+
+/* DS (64-bit LDS): dw0 = 110110 op:8 gds:1 . offset1:8 offset0:8, dw1 = vdst:8 data1:8 data0:8 addr:8 */
+static inline void ts_r3_ds(ts_r3_buf_t *b, uint32_t op, uint32_t vdst, uint32_t addr,
+                            uint32_t data0, uint32_t data1, uint32_t offset0, uint32_t offset1)
+{
+    ts_r3_emit(b, (0x36u << 26) | ((op & 0xFFu) << 18) | ((offset1 & 0xFFu) << 8) | (offset0 & 0xFFu));
+    ts_r3_emit(b, ((vdst & 0xFFu) << 24) | ((data1 & 0xFFu) << 16) |
+                  ((data0 & 0xFFu) << 8) | (addr & 0xFFu));
+}
+
+/* DPP16 extension dword (follows VOP1/VOP2 with src0 = 250) */
+static inline void ts_r3_dpp16(ts_r3_buf_t *b, uint32_t vsrc0, uint32_t dpp_ctrl)
+{
+    ts_r3_emit(b, (0xFu << 28) | (0xFu << 24) | (1u << 19) | ((dpp_ctrl & 0x1FFu) << 8) | (vsrc0 & 0xFFu));
+}
+
 /* VOPD (64-bit dual-issue): dw0 = 110010 opx:4 opy:5 vsrcx1:8 srcx0:9,
  *                           dw1 = vdstx:8 vdsty[7:1]:7 vsrcy1:8 srcy0:9
  * Note: vdstx and vdsty must have opposite parity (bit 0 of vdsty is !bit0(vdstx)). */
