@@ -80,6 +80,11 @@ union ts_amdgpu_ctx {
         uint32_t ctx_id;
         uint32_t _pad;
     } out_alloc;
+    struct {
+        uint64_t flags;
+        uint32_t hangs;
+        uint32_t reset_status;
+    } out_state;
 };
 
 struct ts_amdgpu_bo_list_entry {
@@ -276,17 +281,39 @@ struct ts_amdgpu_info_device {
 #define TS_AMDGPU_GEM_CREATE_COHERENT            0x2000ULL
 #define TS_AMDGPU_GEM_CREATE_UNCACHED            0x4000ULL
 
-#define TS_AMDGPU_CTX_OP_ALLOC_CTX 1u
-#define TS_AMDGPU_CTX_OP_FREE_CTX  2u
+#define TS_AMDGPU_CTX_OP_ALLOC_CTX    1u
+#define TS_AMDGPU_CTX_OP_FREE_CTX     2u
+#define TS_AMDGPU_CTX_OP_QUERY_STATE  3u
+#define TS_AMDGPU_CTX_OP_QUERY_STATE2 4u
 
-#define TS_AMDGPU_VA_OP_MAP   1u
-#define TS_AMDGPU_VA_OP_UNMAP 2u
+#define TS_AMDGPU_CTX_QUERY2_FLAGS_RESET             (1ULL << 0)
+#define TS_AMDGPU_CTX_QUERY2_FLAGS_VRAMLOST          (1ULL << 1)
+#define TS_AMDGPU_CTX_QUERY2_FLAGS_GUILTY            (1ULL << 2)
+#define TS_AMDGPU_CTX_QUERY2_FLAGS_RAS_CE            (1ULL << 3)
+#define TS_AMDGPU_CTX_QUERY2_FLAGS_RAS_UE            (1ULL << 4)
+#define TS_AMDGPU_CTX_QUERY2_FLAGS_RESET_IN_PROGRESS (1ULL << 5)
+
+#define TS_AMDGPU_CTX_PRIORITY_VERY_LOW  (-1023)
+#define TS_AMDGPU_CTX_PRIORITY_LOW       (-512)
+#define TS_AMDGPU_CTX_PRIORITY_NORMAL    0
+#define TS_AMDGPU_CTX_PRIORITY_HIGH      512
+#define TS_AMDGPU_CTX_PRIORITY_VERY_HIGH 1023
+
+#define TS_AMDGPU_VA_OP_MAP     1u
+#define TS_AMDGPU_VA_OP_UNMAP   2u
+#define TS_AMDGPU_VA_OP_CLEAR   3u
+#define TS_AMDGPU_VA_OP_REPLACE 4u
 
 #define TS_AMDGPU_VM_PAGE_READABLE   0x2u
 #define TS_AMDGPU_VM_PAGE_WRITEABLE  0x4u
 #define TS_AMDGPU_VM_PAGE_EXECUTABLE 0x8u
+#define TS_AMDGPU_VM_MTYPE_DEFAULT   0x00u
 #define TS_AMDGPU_VM_MTYPE_NC        0x20u
+#define TS_AMDGPU_VM_MTYPE_WC        0x40u
+#define TS_AMDGPU_VM_MTYPE_CC        0x60u
 #define TS_AMDGPU_VM_MTYPE_UC        0x80u
+#define TS_AMDGPU_VM_MTYPE_RW        0xA0u
+#define TS_AMDGPU_VM_PAGE_NOALLOC    0x200u
 
 #define TS_AMDGPU_HW_IP_GFX     0u
 #define TS_AMDGPU_HW_IP_COMPUTE 1u
@@ -295,7 +322,10 @@ struct ts_amdgpu_info_device {
 #define TS_AMDGPU_CHUNK_ID_IB         0x01u
 #define TS_AMDGPU_CHUNK_ID_BO_HANDLES 0x06u
 
-#define TS_AMDGPU_IB_FLAG_EMIT_MEM_SYNC 0x40u
+#define TS_AMDGPU_IB_FLAG_PREAMBLE             0x02u
+#define TS_AMDGPU_IB_FLAG_PREEMPT              0x04u
+#define TS_AMDGPU_IB_FLAG_TC_WB_NOT_INVALIDATE 0x08u
+#define TS_AMDGPU_IB_FLAG_EMIT_MEM_SYNC        0x40u
 
 #define TS_AMDGPU_INFO_HW_IP_INFO 0x02u
 #define TS_AMDGPU_INFO_TIMESTAMP  0x05u
@@ -306,16 +336,47 @@ struct ts_amdgpu_info_device {
 
 /* ---- GFX10/GFX11 Compute Ring PM4 constants ---- */
 
-#define TS_PM4_NOP             0x10u
-#define TS_PM4_DISPATCH_DIRECT 0x15u
-#define TS_PM4_WRITE_DATA      0x37u
-#define TS_PM4_WAIT_REG_MEM    0x3Cu
-#define TS_PM4_EVENT_WRITE     0x46u
-#define TS_PM4_RELEASE_MEM     0x49u
-#define TS_PM4_DMA_DATA        0x50u
-#define TS_PM4_ACQUIRE_MEM     0x58u
-#define TS_PM4_SET_SH_REG      0x76u
-#define TS_PM4_NOP_1DW         0xFFFF1000u
+#define TS_PM4_NOP               0x10u
+#define TS_PM4_DISPATCH_DIRECT   0x15u
+#define TS_PM4_DISPATCH_INDIRECT 0x16u
+#define TS_PM4_ATOMIC_MEM        0x1Eu
+#define TS_PM4_COND_EXEC         0x22u
+#define TS_PM4_WRITE_DATA        0x37u
+#define TS_PM4_WAIT_REG_MEM      0x3Cu
+#define TS_PM4_INDIRECT_BUFFER   0x3Fu
+#define TS_PM4_COPY_DATA         0x40u
+#define TS_PM4_PFP_SYNC_ME       0x42u
+#define TS_PM4_EVENT_WRITE       0x46u
+#define TS_PM4_RELEASE_MEM       0x49u
+#define TS_PM4_DMA_DATA          0x50u
+#define TS_PM4_ACQUIRE_MEM       0x58u
+#define TS_PM4_PRIME_UTCL2       0x5Du
+#define TS_PM4_LOAD_SH_REG_INDEX 0x63u
+#define TS_PM4_SET_SH_REG        0x76u
+#define TS_PM4_NOP_1DW           0xFFFF1000u
+
+/* PKT3_DMA_DATA control & command flags */
+#define TS_DMA_SRC_MEM      0u
+#define TS_DMA_SRC_GDS      1u
+#define TS_DMA_SRC_DATA     2u
+#define TS_DMA_SRC_L2       3u
+#define TS_DMA_DST_MEM      0u
+#define TS_DMA_DST_GDS      1u
+#define TS_DMA_DST_L2       3u
+#define TS_DMA_CP_LRU       0u
+#define TS_DMA_CP_STREAM    1u
+#define TS_DMA_CP_NOA       2u
+#define TS_DMA_CP_BYPASS    3u
+#define TS_DMA_CMD_SAIC     (1u << 28)
+#define TS_DMA_CMD_DAIC     (1u << 29)
+#define TS_DMA_CMD_RAW_WAIT (1u << 30)
+
+/* PKT3_COPY_DATA src/dst sel */
+#define TS_COPY_SRC_MEM     1u
+#define TS_COPY_SRC_TC_L2   2u
+#define TS_COPY_SRC_IMM     5u
+#define TS_COPY_DST_TC_L2   2u
+#define TS_COPY_DST_MEM     5u
 
 #define TS_GCR_GL0_GL1_INV 0x00000380u
 #define TS_GCR_ICACHE_INV  0x00000381u
@@ -337,7 +398,7 @@ struct ts_amdgpu_info_device {
 
 /* ---- Device and BO structures ---- */
 
-#define TS_IGPU_MAX_BOS 16
+#define TS_IGPU_MAX_BOS 32
 
 typedef struct ts_igpu_bo {
     int      alive;
@@ -653,6 +714,99 @@ static inline uint32_t ts_pm4_hdr(uint32_t opcode, uint32_t body_dwords)
     return 0xC0000002u | ((body_dwords - 1u) << 16) | (opcode << 8);
 }
 
+static inline uint32_t ts_pm4_hdr_gfx(uint32_t opcode, uint32_t body_dwords)
+{
+    return 0xC0000000u | ((body_dwords - 1u) << 16) | (opcode << 8);
+}
+
+static inline int ts_igpu_ctx_alloc_prio(const ts_igpu_t *g, int32_t priority, uint32_t *out_ctx)
+{
+    union ts_amdgpu_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.in.op       = TS_AMDGPU_CTX_OP_ALLOC_CTX;
+    ctx.in.priority = priority;
+    if (ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_CTX, &ctx) != 0)
+        return -1;
+    if (out_ctx)
+        *out_ctx = ctx.out_alloc.ctx_id;
+    return 0;
+}
+
+static inline void ts_igpu_ctx_free(const ts_igpu_t *g, uint32_t ctx_id)
+{
+    union ts_amdgpu_ctx ctx;
+    if (ctx_id == 0)
+        return;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.in.op     = TS_AMDGPU_CTX_OP_FREE_CTX;
+    ctx.in.ctx_id = ctx_id;
+    (void)ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_CTX, &ctx);
+}
+
+static inline int ts_igpu_ctx_query_state2(const ts_igpu_t *g, uint32_t ctx_id, uint64_t *out_flags)
+{
+    union ts_amdgpu_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.in.op     = TS_AMDGPU_CTX_OP_QUERY_STATE2;
+    ctx.in.ctx_id = ctx_id;
+    if (ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_CTX, &ctx) != 0)
+        return -1;
+    if (out_flags)
+        *out_flags = ctx.out_state.flags;
+    return 0;
+}
+
+static inline int ts_igpu_bo_map_alias(ts_igpu_t *g, int slot, uint32_t vm_flags, uint64_t *out_va)
+{
+    struct ts_amdgpu_gem_va va;
+    uint64_t gpu_va;
+    if (slot < 0 || slot >= TS_IGPU_MAX_BOS || !g->bos[slot].alive)
+        return -1;
+    gpu_va     = ts_igpu_align_up(g->va_next, g->va_align);
+    g->va_next = ts_igpu_align_up(gpu_va + (uint64_t)g->bos[slot].size, g->va_align);
+    memset(&va, 0, sizeof(va));
+    va.handle       = g->bos[slot].handle;
+    va.operation    = TS_AMDGPU_VA_OP_MAP;
+    va.flags        = vm_flags;
+    va.va_address   = gpu_va;
+    va.offset_in_bo = 0;
+    va.map_size     = (uint64_t)g->bos[slot].size;
+    if (ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_GEM_VA, &va) != 0)
+        return -1;
+    if (out_va)
+        *out_va = gpu_va;
+    return 0;
+}
+
+static inline int ts_igpu_bo_unmap_alias(ts_igpu_t *g, int slot, uint64_t alias_va)
+{
+    struct ts_amdgpu_gem_va va;
+    if (slot < 0 || slot >= TS_IGPU_MAX_BOS || !g->bos[slot].alive)
+        return -1;
+    memset(&va, 0, sizeof(va));
+    va.handle       = g->bos[slot].handle;
+    va.operation    = TS_AMDGPU_VA_OP_UNMAP;
+    va.va_address   = alias_va;
+    va.offset_in_bo = 0;
+    va.map_size     = (uint64_t)g->bos[slot].size;
+    return ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_GEM_VA, &va);
+}
+
+static inline int ts_igpu_bo_va_replace(ts_igpu_t *g, int slot, uint32_t new_vm_flags)
+{
+    struct ts_amdgpu_gem_va va;
+    if (slot < 0 || slot >= TS_IGPU_MAX_BOS || !g->bos[slot].alive)
+        return -1;
+    memset(&va, 0, sizeof(va));
+    va.handle       = g->bos[slot].handle;
+    va.operation    = TS_AMDGPU_VA_OP_REPLACE;
+    va.flags        = new_vm_flags;
+    va.va_address   = g->bos[slot].gpu_va;
+    va.offset_in_bo = 0;
+    va.map_size     = (uint64_t)g->bos[slot].size;
+    return ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_GEM_VA, &va);
+}
+
 static inline void ts_pm4_reset(ts_pm4_ib_t *ib, void *cpu_ptr, size_t bytes)
 {
     ib->words      = (volatile uint32_t *)cpu_ptr;
@@ -805,6 +959,117 @@ static inline void ts_pm4_dma_copy(ts_pm4_ib_t *ib, uint64_t dst_va, uint64_t sr
     ts_pm4_emit(ib, bytes & 0x03FFFFFFu);
 }
 
+static inline void ts_pm4_dma_copy_ex(ts_pm4_ib_t *ib,
+                                      int gfx_ring,
+                                      uint64_t dst_va, uint64_t src_va, uint32_t bytes,
+                                      int cp_sync,
+                                      uint32_t src_sel, uint32_t dst_sel,
+                                      uint32_t src_cp, uint32_t dst_cp,
+                                      uint32_t cmd_flags)
+{
+    uint32_t ctrl = ((cp_sync ? 1u : 0u) << 31) |
+                    ((src_sel & 3u) << 29) |
+                    ((dst_cp & 3u) << 25) |
+                    ((dst_sel & 3u) << 20) |
+                    ((src_cp & 3u) << 13);
+    ts_pm4_emit(ib, gfx_ring ? ts_pm4_hdr_gfx(TS_PM4_DMA_DATA, 6u)
+                             : ts_pm4_hdr(TS_PM4_DMA_DATA, 6u));
+    ts_pm4_emit(ib, ctrl);
+    ts_pm4_emit(ib, (uint32_t)(src_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(src_va >> 32));
+    ts_pm4_emit(ib, (uint32_t)(dst_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(dst_va >> 32));
+    ts_pm4_emit(ib, (bytes & 0x03FFFFFFu) | cmd_flags);
+}
+
+static inline void ts_pm4_copy_data(ts_pm4_ib_t *ib,
+                                    int gfx_ring,
+                                    uint32_t src_sel, uint32_t dst_sel,
+                                    uint64_t src_va, uint64_t dst_va,
+                                    int count64, int wr_confirm,
+                                    uint32_t src_cp, uint32_t dst_cp,
+                                    int pfp)
+{
+    uint32_t ctrl = (src_sel & 0xFu) |
+                    ((dst_sel & 0xFu) << 8) |
+                    ((src_cp & 3u) << 13) |
+                    ((count64 ? 1u : 0u) << 16) |
+                    ((wr_confirm ? 1u : 0u) << 20) |
+                    ((dst_cp & 3u) << 25) |
+                    ((pfp ? 1u : 0u) << 30);
+    ts_pm4_emit(ib, gfx_ring ? ts_pm4_hdr_gfx(TS_PM4_COPY_DATA, 5u)
+                             : ts_pm4_hdr(TS_PM4_COPY_DATA, 5u));
+    ts_pm4_emit(ib, ctrl);
+    ts_pm4_emit(ib, (uint32_t)(src_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(src_va >> 32));
+    ts_pm4_emit(ib, (uint32_t)(dst_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(dst_va >> 32));
+}
+
+static inline void ts_pm4_indirect_buffer(ts_pm4_ib_t *ib,
+                                          int gfx_ring,
+                                          uint64_t ib_va,
+                                          uint32_t ib_dwords,
+                                          int chain,
+                                          uint32_t cache_policy)
+{
+    uint32_t dw3 = (ib_dwords & 0xFFFFFu) |
+                   ((chain ? 1u : 0u) << 20) |
+                   (1u << 23) | /* VALID */
+                   ((cache_policy & 3u) << 28);
+    ts_pm4_emit(ib, gfx_ring ? ts_pm4_hdr_gfx(TS_PM4_INDIRECT_BUFFER, 3u)
+                             : ts_pm4_hdr(TS_PM4_INDIRECT_BUFFER, 3u));
+    ts_pm4_emit(ib, (uint32_t)(ib_va & 0xFFFFFFFCULL));
+    ts_pm4_emit(ib, (uint32_t)(ib_va >> 32));
+    ts_pm4_emit(ib, dw3);
+}
+
+static inline void ts_pm4_cond_exec(ts_pm4_ib_t *ib, int gfx_ring,
+                                    uint64_t cond_va, uint32_t skip_dwords)
+{
+    ts_pm4_emit(ib, gfx_ring ? ts_pm4_hdr_gfx(TS_PM4_COND_EXEC, 4u)
+                             : ts_pm4_hdr(TS_PM4_COND_EXEC, 4u));
+    ts_pm4_emit(ib, (uint32_t)(cond_va & 0xFFFFFFFCULL));
+    ts_pm4_emit(ib, (uint32_t)(cond_va >> 32));
+    ts_pm4_emit(ib, 0u);
+    ts_pm4_emit(ib, skip_dwords);
+}
+
+static inline void ts_pm4_write_data_ex(ts_pm4_ib_t *ib, int gfx_ring,
+                                        uint64_t dst_va, uint32_t v,
+                                        uint32_t dst_sel, int wr_confirm,
+                                        uint32_t cache_policy)
+{
+    uint32_t ctrl = ((dst_sel & 0xFu) << 8) |
+                    ((wr_confirm ? 1u : 0u) << 20) |
+                    ((cache_policy & 3u) << 25);
+    ts_pm4_emit(ib, gfx_ring ? ts_pm4_hdr_gfx(TS_PM4_WRITE_DATA, 4u)
+                             : ts_pm4_hdr(TS_PM4_WRITE_DATA, 4u));
+    ts_pm4_emit(ib, ctrl);
+    ts_pm4_emit(ib, (uint32_t)(dst_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(dst_va >> 32));
+    ts_pm4_emit(ib, v);
+}
+
+static inline void ts_pm4_pfp_sync_me(ts_pm4_ib_t *ib)
+{
+    ts_pm4_emit(ib, ts_pm4_hdr_gfx(TS_PM4_PFP_SYNC_ME, 1u));
+    ts_pm4_emit(ib, 0u);
+}
+
+static inline void ts_pm4_release_ts_ex(ts_pm4_ib_t *ib, int gfx_ring, uint64_t dst_va)
+{
+    ts_pm4_emit(ib, gfx_ring ? ts_pm4_hdr_gfx(TS_PM4_RELEASE_MEM, 7u)
+                             : ts_pm4_hdr(TS_PM4_RELEASE_MEM, 7u));
+    ts_pm4_emit(ib, 0x00000528u);
+    ts_pm4_emit(ib, 0x60000000u);
+    ts_pm4_emit(ib, (uint32_t)(dst_va & 0xFFFFFFFFULL));
+    ts_pm4_emit(ib, (uint32_t)(dst_va >> 32));
+    ts_pm4_emit(ib, 0u);
+    ts_pm4_emit(ib, 0u);
+    ts_pm4_emit(ib, 0u);
+}
+
 static inline void ts_pm4_dispatch_w32_setup_lds(ts_pm4_ib_t *ib,
                                                  uint64_t shader_va,
                                                  uint64_t kernarg_va,
@@ -863,14 +1128,15 @@ static inline void ts_pm4_dispatch_w32(ts_pm4_ib_t *ib,
 
 /* ---- Command submission & completion wait ---- */
 
-static inline int ts_igpu_submit_at(ts_igpu_t *g,
-                                    uint32_t ip_type,
-                                    uint32_t ring,
-                                    int ib_slot,
-                                    uint64_t ib_byte_off,
-                                    uint32_t ib_dwords,
-                                    uint32_t ib_flags,
-                                    uint64_t *out_seq)
+static inline int ts_igpu_submit_ctx_at(ts_igpu_t *g,
+                                        uint32_t ctx_id,
+                                        uint32_t ip_type,
+                                        uint32_t ring,
+                                        int ib_slot,
+                                        uint64_t ib_byte_off,
+                                        uint32_t ib_dwords,
+                                        uint32_t ib_flags,
+                                        uint64_t *out_seq)
 {
     struct ts_amdgpu_cs_chunk chunks[2];
     uint64_t chunk_ptrs[2];
@@ -920,20 +1186,131 @@ static inline int ts_igpu_submit_at(ts_igpu_t *g,
     }
 
     memset(&cs, 0, sizeof(cs));
-    cs.in.ctx_id         = g->ctx_id;
+    cs.in.ctx_id         = ctx_id;
     cs.in.bo_list_handle = 0;
     cs.in.num_chunks     = nchunks;
     cs.in.flags          = 0;
     cs.in.chunks         = (uint64_t)(uintptr_t)chunk_ptrs;
 
-    if (ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_CS, &cs) != 0) {
-        perror("AMDGPU_CS");
+    if (ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_CS, &cs) != 0)
         return -1;
-    }
     g->last_seq = cs.out.handle;
     if (out_seq != NULL)
         *out_seq = cs.out.handle;
     return 0;
+}
+
+static inline int ts_igpu_submit_at(ts_igpu_t *g,
+                                    uint32_t ip_type,
+                                    uint32_t ring,
+                                    int ib_slot,
+                                    uint64_t ib_byte_off,
+                                    uint32_t ib_dwords,
+                                    uint32_t ib_flags,
+                                    uint64_t *out_seq)
+{
+    int rc = ts_igpu_submit_ctx_at(g, g->ctx_id, ip_type, ring, ib_slot, ib_byte_off, ib_dwords, ib_flags, out_seq);
+    if (rc != 0)
+        perror("AMDGPU_CS");
+    return rc;
+}
+
+static inline int ts_igpu_submit_multi_ib(ts_igpu_t *g,
+                                          uint32_t ctx_id,
+                                          uint32_t ip_type,
+                                          uint32_t ring,
+                                          int ib_slot,
+                                          const uint64_t *ib_offs,
+                                          const uint32_t *ib_dwords,
+                                          uint32_t num_ibs,
+                                          uint32_t ib_flags,
+                                          uint64_t *out_seq)
+{
+    struct ts_amdgpu_cs_chunk chunks[17];
+    uint64_t chunk_ptrs[17];
+    struct ts_amdgpu_cs_chunk_ib ib_chunks[16];
+    struct ts_amdgpu_bo_list_in bo_list;
+    struct ts_amdgpu_bo_list_entry entries[TS_IGPU_MAX_BOS];
+    union ts_amdgpu_cs cs;
+    uint32_t nbo = 0, nchunks = 0, i;
+
+    if (ib_slot < 0 || ib_slot >= TS_IGPU_MAX_BOS || !g->bos[ib_slot].alive)
+        return -1;
+    if (num_ibs == 0 || num_ibs > 16u)
+        return -1;
+
+    for (i = 0; i < TS_IGPU_MAX_BOS; i++) {
+        if (g->bos[i].alive && !g->bos[i].always_valid) {
+            entries[nbo].bo_handle   = g->bos[i].handle;
+            entries[nbo].bo_priority = 0;
+            nbo++;
+        }
+    }
+
+    for (i = 0; i < num_ibs; i++) {
+        memset(&ib_chunks[i], 0, sizeof(ib_chunks[i]));
+        ib_chunks[i].flags       = ib_flags;
+        ib_chunks[i].va_start    = g->bos[ib_slot].gpu_va + ib_offs[i];
+        ib_chunks[i].ib_bytes    = ib_dwords[i] * 4u;
+        ib_chunks[i].ip_type     = ip_type;
+        ib_chunks[i].ip_instance = 0;
+        ib_chunks[i].ring        = ring;
+
+        chunks[nchunks].chunk_id   = TS_AMDGPU_CHUNK_ID_IB;
+        chunks[nchunks].length_dw  = (uint32_t)(sizeof(ib_chunks[i]) / 4u);
+        chunks[nchunks].chunk_data = (uint64_t)(uintptr_t)&ib_chunks[i];
+        chunk_ptrs[nchunks]        = (uint64_t)(uintptr_t)&chunks[nchunks];
+        nchunks++;
+    }
+
+    if (nbo > 0) {
+        memset(&bo_list, 0, sizeof(bo_list));
+        bo_list.bo_number    = nbo;
+        bo_list.bo_info_size = (uint32_t)sizeof(struct ts_amdgpu_bo_list_entry);
+        bo_list.bo_info_ptr  = (uint64_t)(uintptr_t)entries;
+
+        chunks[nchunks].chunk_id   = TS_AMDGPU_CHUNK_ID_BO_HANDLES;
+        chunks[nchunks].length_dw  = (uint32_t)(sizeof(bo_list) / 4u);
+        chunks[nchunks].chunk_data = (uint64_t)(uintptr_t)&bo_list;
+        chunk_ptrs[nchunks]        = (uint64_t)(uintptr_t)&chunks[nchunks];
+        nchunks++;
+    }
+
+    memset(&cs, 0, sizeof(cs));
+    cs.in.ctx_id         = ctx_id;
+    cs.in.bo_list_handle = 0;
+    cs.in.num_chunks     = nchunks;
+    cs.in.flags          = 0;
+    cs.in.chunks         = (uint64_t)(uintptr_t)chunk_ptrs;
+
+    if (ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_CS, &cs) != 0)
+        return -1;
+    g->last_seq = cs.out.handle;
+    if (out_seq != NULL)
+        *out_seq = cs.out.handle;
+    return 0;
+}
+
+static inline int ts_igpu_wait_cs_ctx(ts_igpu_t *g, uint32_t ctx_id, uint32_t ip_type, uint32_t ring,
+                                      uint64_t seq, uint64_t timeout_ms, uint64_t *out_status)
+{
+    union ts_amdgpu_wait_cs w;
+    if (seq == 0)
+        return 0;
+
+    memset(&w, 0, sizeof(w));
+    w.in.handle      = seq;
+    w.in.timeout     = ts_igpu_now_ns() + timeout_ms * 1000000ULL;
+    w.in.ip_type     = ip_type;
+    w.in.ip_instance = 0;
+    w.in.ring        = ring;
+    w.in.ctx_id      = ctx_id;
+
+    if (ts_igpu_ioctl(g->fd, TS_DRM_IOCTL_AMDGPU_WAIT_CS, &w) != 0)
+        return -1;
+    if (out_status)
+        *out_status = w.out.status;
+    return (w.out.status == 0) ? 0 : 1;
 }
 
 static inline int ts_igpu_submit(ts_igpu_t *g,
