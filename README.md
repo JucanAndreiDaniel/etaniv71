@@ -19,7 +19,8 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 - `src/igpu_hazards.c` — Performance hazard hunter measuring WC/VRAM CPU readback, dirty `GL2_WB_INV` explosion, sparse stores, misaligned `b128`, atomic hotspots, VGPR/LDS occupancy cliffs, wave underfill & tail quantization, lane stride & GTT TLB cliffs, pow2 aliasing, zero-MLP `vmcnt(0)`, and lane divergence.
 - `src/igpu_vcn_media.c` — VCN 4.0 hardware H.264 1080p encode & decode via Vulkan Video (`VK_KHR_video_encode_h264`/`decode_h264`) on synthetic moving NV12 frames (42.4 dB PSNR round-trip) + concurrent RDNA 3 main-wave degradation benchmark (ALU, DRAM copy, Hot-LUT+Stream, KMD RTT).
 - `src/igpu_iouring_stride.c` — Raw `io_uring` capability/syscall probe + DRM `syncobj` / `sync_file` / `DRM_IOCTL_SYNCOBJ_EVENTFD` / `epoll` / `AMDGPU_WAIT_CS` / GTT-spin stride scaling (`N=1..64`, 1 vs 4 compute rings).
-- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `12-iouring-and-drm-syncobj-strides.md`).
+- `src/igpu_vcn_compute_coop.c` — Shared VCN 4.0 + RDNA 3 compute cooperative throughput across 4 cache strategies (Cache Warmed, Cache Cold, Split VCN-Good/Compute-Bad, Split Compute-Good/VCN-Bad) + GL2 cross-CS/VCN eviction probe.
+- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `13-vcn-compute-coop-cache-strategies.md`).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -89,6 +90,9 @@ make all
 
 # io_uring & DRM syncobj/sync_file/eventfd stride comparison suite
 ./build/gcc/igpu_iouring_stride
+
+# Shared VCN 4.0 + RDNA 3 compute cooperative throughput (4 cache strategies)
+./build/gcc/igpu_vcn_compute_coop
 ```
 
 ## xspe `tools/xcc` additions
