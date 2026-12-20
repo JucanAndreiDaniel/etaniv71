@@ -1,0 +1,29 @@
+# Hardware Measurement & GFX1103 Cost Model Documentation
+
+Empirical measurements gathered directly on an **AMD Ryzen 7 7840U / Radeon 780M
+(Phoenix, PCI `1002:15bf`, `AMDGPU_FAMILY` 148, GC `11.0`, RDNA 3 APU)** running
+Linux `7.3.9-hardened` inside an unprivileged Docker container (`Seccomp: 2`,
+`1` BPF filter, `/dev/dri/renderD128` `rw-rw-rw-`).
+
+All probes are zero-dependency C99 programs (no libdrm, Mesa, Vulkan, ROCm, or
+external shader compiler) verified under both `gcc 14.2` and `xspe`'s
+`tools/xcc` + `cbcaot` (`--standalone` static ELF64 with zero glibc).
+
+## Document Index
+
+| Document | Topic | Primary Reproducers |
+| --- | --- | --- |
+| [01-dram-refresh-and-hedging.md](01-dram-refresh-and-hedging.md) | CPU `clflush` `tREFI`, 2-channel hedged reads, Docker memory/pagemap constraints, iGPU-native RDNA 3 `tREFI` (`3.89 us` & `1.96 us`), VRAM DCN scanout stalls vs GTT | `src/trefi_probe.c`, `src/benchmark/`, `src/igpu_trefi.c` |
+| [02-gfx1103-isa-and-undoc.md](02-gfx1103-isa-and-undoc.md) | GFX1103 ISA encoding details, `HW_REG(0..63)` 5-bit aliasing & live `PC_LO`/`SHADER_CYCLES` audit, `S_SENDMSG_RTN_B64(0x80..0x8F)` audit, undocumented `VOPD` vs trapping single-issue decoder map | `src/igpu_uarch.c`, `src/igpu_pipe.c`, `include/tailslayer/ts_rdna3.h` |
+| [03-gfx1103-pipeline-model.md](03-gfx1103-pipeline-model.md) | Full GFX1103 execution-unit latency & stall hierarchy @ 2.73 GHz, cross-unit hazards, VALU RAW depth (`4–5 cyc`), VGPR/LDS bank conflicts, 1..16 wave occupancy hiding, `MTYPE_DEFAULT` vs `MTYPE_NC`, full-rate accelerators | `src/igpu_pipe.c`, `src/igpu_uarch.c` |
+| [04-pm4-packets-and-bubbles.md](04-pm4-packets-and-bubbles.md) | Compute-ring PM4 packet/barrier costs, intra-IB dispatch bubble-reducers (up to 18.4x), zero-shader `PKT3_DMA_DATA` fill/copy (`114.8 GB/s` L2, `63.7 GB/s` DRAM), and `PKT3_WAIT_REG_MEM` zero-ioctl doorbell (`0.75–1.10 us` RTT) | `src/igpu_probe.c`, `src/igpu_uarch.c`, `src/igpu_pipe.c` |
+| [05-linux-submit-overhead-and-strides.md](05-linux-submit-overhead-and-strides.md) | Exact Linux kernel + Docker seccomp submission latency decomposition (`AMDGPU_CS`, BO reservation, `drm_sched`, IRQ/`WAIT_CS`, GFXOFF 2 ms wake, RLC vs EOP clock offset), `COMPUTE` vs `GFX` rings, IB batching (`K=1..16384`) & multi-ring strides (`N=1..256`) | `src/igpu_kmd_overhead.c`, `src/igpu_uarch.c` |
+| [06-xspe-cost-model-calibration.md](06-xspe-cost-model-calibration.md) | Actionable `xspe` integration blueprint: `:rdna-apu` and `phoenix-rdna` Lisp tables for `src/isa/rdna/cost.lisp`, `kmd.lisp`, `pm4.lisp`, and `tools/xcc` `sys 84` (`_mm_clflush`) | `patches/0001-xspe-xcc-clflush.patch`, `xspe/src/isa/rdna/` |
+
+## Platform Reference Card
+
+- **CPU:** AMD Ryzen 7 7840U (Zen 4, family 25 model 116, 8C/16T, L1d 256 KiB, L2 8 MiB, L3 16 MiB, `constant_tsc` 3.294 GHz)
+- **iGPU:** AMD Radeon 780M (Phoenix, `1002:15bf`, `family=148`, GC `11.0`, rev 9, ext_rev `0x0a`, `fusion=1`, 12 CUs / 6 WGPs, wave32, 4 compute rings `0xf`, IB align `32/32 B`)
+- **Clocks:** GPU constant realtime clock `99.810 MHz` (`10.02 ns/tick`, quantized in 4-tick = `40.08 ns` steps on `s_sendmsg_rtn_b64 0x83`); active shader boost `2.67–2.73 GHz`
+- **Memory:** Unified APU DDR5/LPDDR5 (`512 MiB` CPU-visible VRAM carveout, `15,693 MiB` GTT)
+- **Kernel & Container:** Linux `7.3.9-hardened`, `CapEff=0`, `NoNewPrivs=1`, `Seccomp=2` (`1` BPF filter), `HugePages_Total=0`, `RLIMIT_MEMLOCK=8 MiB`, `THP=madvise`

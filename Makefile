@@ -23,9 +23,9 @@ XCC_DIR = build/xcc
 
 default: gcc
 
-gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example $(GCC_DIR)/igpu_probe $(GCC_DIR)/igpu_trefi $(GCC_DIR)/igpu_uarch $(GCC_DIR)/igpu_pipe
+gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example $(GCC_DIR)/igpu_probe $(GCC_DIR)/igpu_trefi $(GCC_DIR)/igpu_uarch $(GCC_DIR)/igpu_pipe $(GCC_DIR)/igpu_kmd_overhead
 
-xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example $(XCC_DIR)/igpu_probe $(XCC_DIR)/igpu_probe_standalone $(XCC_DIR)/igpu_trefi $(XCC_DIR)/igpu_trefi_standalone $(XCC_DIR)/igpu_uarch $(XCC_DIR)/igpu_uarch_standalone $(XCC_DIR)/igpu_pipe $(XCC_DIR)/igpu_pipe_standalone
+xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example $(XCC_DIR)/igpu_probe $(XCC_DIR)/igpu_probe_standalone $(XCC_DIR)/igpu_trefi $(XCC_DIR)/igpu_trefi_standalone $(XCC_DIR)/igpu_uarch $(XCC_DIR)/igpu_uarch_standalone $(XCC_DIR)/igpu_pipe $(XCC_DIR)/igpu_pipe_standalone $(XCC_DIR)/igpu_kmd_overhead $(XCC_DIR)/igpu_kmd_overhead_standalone
 
 all: gcc xcc
 
@@ -52,6 +52,9 @@ $(GCC_DIR)/igpu_uarch: src/igpu_uarch.c include/tailslayer/ts_rdna3.h include/ta
 
 $(GCC_DIR)/igpu_pipe: src/igpu_pipe.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(GCC_DIR)
 	$(CC) $(CFLAGS) src/igpu_pipe.c -o $@ -lm
+
+$(GCC_DIR)/igpu_kmd_overhead: src/igpu_kmd_overhead.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(GCC_DIR)
+	$(CC) $(CFLAGS) src/igpu_kmd_overhead.c -o $@ -lm
 
 $(XCC_DIR)/trefi_probe: src/trefi_probe.c include/tailslayer/ts_hw.h | $(XCC_DIR)
 	$(XCC) $(XCCFLAGS) src/trefi_probe.c -o $@ -lm
@@ -88,6 +91,12 @@ $(XCC_DIR)/igpu_pipe: src/igpu_pipe.c include/tailslayer/ts_rdna3.h include/tail
 
 $(XCC_DIR)/igpu_pipe_standalone: src/igpu_pipe.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
 	$(XCC) $(XCCFLAGS) --standalone src/igpu_pipe.c -o $@ -lm
+
+$(XCC_DIR)/igpu_kmd_overhead: src/igpu_kmd_overhead.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) src/igpu_kmd_overhead.c -o $@ -lm
+
+$(XCC_DIR)/igpu_kmd_overhead_standalone: src/igpu_kmd_overhead.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) --standalone src/igpu_kmd_overhead.c -o $@ -lm
 
 clean:
 	rm -rf build
