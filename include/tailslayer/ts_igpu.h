@@ -380,6 +380,8 @@ struct ts_amdgpu_info_device {
 
 #define TS_GCR_GL0_GL1_INV 0x00000380u
 #define TS_GCR_ICACHE_INV  0x00000381u
+#define TS_GCR_GL2_RANGE   0x00001000u
+#define TS_GCR_GL2_WB      0x00008000u
 #define TS_GCR_GL2_WB_INV  0x0000C380u
 #define TS_GCR_ALL_INV     0x0000C381u
 
@@ -402,6 +404,8 @@ struct ts_amdgpu_info_device {
 #define TS_SH_COMPUTE_PGM_RSRC3       0x228u
 #define TS_SH_COMPUTE_USER_DATA_0     0x240u
 
+#define TS_GFX9_RSRC1_BASE            0x00A00000u
+#define TS_GFX9_DISPATCH_W64          0x00000005u
 #define TS_GFX10_RSRC1_BASE           0xE0A00000u
 #define TS_GFX10_DISPATCH_W32         0x00008005u
 #define TS_GFX10_EVENT_CS_PARTIAL     0x00000407u
@@ -879,6 +883,7 @@ static inline uint32_t ts_pm4_gfx9_gcr_from_gfx10(uint32_t gcr)
     switch (gcr) {
     case TS_GCR_GL0_GL1_INV: return TS_GFX9_GCR_GL0_GL1_INV;
     case TS_GCR_ICACHE_INV:  return TS_GFX9_GCR_ICACHE_INV;
+    case TS_GCR_GL2_WB:      return TS_GFX9_GCR_GL2_WB;
     case TS_GCR_GL2_WB_INV:  return TS_GFX9_GCR_GL2_WB_INV;
     case TS_GCR_ALL_INV:     return TS_GFX9_GCR_ALL_INV;
     default:
@@ -889,23 +894,55 @@ static inline uint32_t ts_pm4_gfx9_gcr_from_gfx10(uint32_t gcr)
 }
 
 /*
- * Generation-aware PKT3_ACQUIRE_MEM:
- *   GFX10/11/12: 7 body dwords, GCR_CNTL in dword 7 (count 6).
- *   GFX9 (MEC):  6 body dwords, CP_COHER_CNTL in dword 1 (count 5), shader type = compute.
+ * Generation-aware full or range-scoped PKT3_ACQUIRE_MEM:
+ *   size_bytes == 0: full-cache scope (COHER_SIZE = 0xFFFFFFFF / 0xFF).
+ *   size_bytes >  0: 256-byte aligned range [base_va, base_va + size_bytes).
+ *   GFX10/11/12: 7 body dwords, GCR_CNTL in dword 7 (GL2_RANGE=2 when ranged).
+ *   GFX9 (MEC):  6 body dwords, CP_COHER_CNTL in dword 1 (direct BASE/SIZE).
  */
-static inline void ts_pm4_acquire_mem_gfx(ts_pm4_ib_t *ib, uint32_t gfx_major, uint32_t gcr_cntl)
+static inline void ts_pm4_acquire_mem_range_gfx(ts_pm4_ib_t *ib, uint32_t gfx_major,
+                                                uint64_t base_va, uint64_t size_bytes,
+                                                uint32_t gcr_cntl)
 {
+    uint32_t sz_lo = 0xFFFFFFFFu;
+    uint32_t sz_hi = 0x000000FFu;
+    uint32_t ba_lo = 0u;
+    uint32_t ba_hi = 0u;
+    if (size_bytes > 0ULL) {
+        uint64_t start256 = base_va >> 8;
+        uint64_t end256   = (base_va + size_bytes + 255ULL) >> 8;
+        uint64_t sz256    = end256 - start256;
+        sz_lo = (uint32_t)(sz256 & 0xFFFFFFFFULL);
+        sz_hi = (uint32_t)((sz256 >> 32) & 0xFFULL);
+        ba_lo = (uint32_t)(start256 & 0xFFFFFFFFULL);
+        ba_hi = (uint32_t)((start256 >> 32) & 0xFFFFFFULL);
+    }
     if (gfx_major >= 10u) {
-        ts_pm4_acquire_mem(ib, gcr_cntl);
+        uint32_t gcr = (size_bytes > 0ULL)
+            ? ((gcr_cntl & 0xFFFFE7FFu) | TS_GCR_GL2_RANGE)
+            : (gcr_cntl & 0xFFFFE7FFu);
+        ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_ACQUIRE_MEM, 7u));
+        ts_pm4_emit(ib, 0u);
+        ts_pm4_emit(ib, sz_lo);
+        ts_pm4_emit(ib, sz_hi);
+        ts_pm4_emit(ib, ba_lo);
+        ts_pm4_emit(ib, ba_hi);
+        ts_pm4_emit(ib, 0x0000000Au);
+        ts_pm4_emit(ib, gcr);
         return;
     }
     ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_ACQUIRE_MEM, 6u));
     ts_pm4_emit(ib, ts_pm4_gfx9_gcr_from_gfx10(gcr_cntl));
-    ts_pm4_emit(ib, 0xFFFFFFFFu);
-    ts_pm4_emit(ib, 0x000000FFu);
-    ts_pm4_emit(ib, 0u);
-    ts_pm4_emit(ib, 0u);
+    ts_pm4_emit(ib, sz_lo);
+    ts_pm4_emit(ib, sz_hi);
+    ts_pm4_emit(ib, ba_lo);
+    ts_pm4_emit(ib, ba_hi);
     ts_pm4_emit(ib, 0x0000000Au);
+}
+
+static inline void ts_pm4_acquire_mem_gfx(ts_pm4_ib_t *ib, uint32_t gfx_major, uint32_t gcr_cntl)
+{
+    ts_pm4_acquire_mem_range_gfx(ib, gfx_major, 0ULL, 0ULL, gcr_cntl);
 }
 
 static inline void ts_pm4_release_ts(ts_pm4_ib_t *ib, uint64_t dst_va)
@@ -1169,6 +1206,80 @@ static inline void ts_pm4_dispatch_w32(ts_pm4_ib_t *ib,
     ts_pm4_dispatch_w32_setup(ib, shader_va, kernarg_va, vgprs, local_x);
     ts_pm4_dispatch_w32_go(ib, workgroups);
     ts_pm4_cs_flush(ib);
+}
+
+static inline void ts_pm4_dispatch_w64_gfx9_setup(ts_pm4_ib_t *ib,
+                                                  uint64_t shader_va,
+                                                  uint64_t kernarg_va,
+                                                  uint32_t vgprs,
+                                                  uint32_t sgprs,
+                                                  uint32_t local_x)
+{
+    uint32_t vgran = (vgprs > 0u) ? ((vgprs - 1u) / 4u) : 0u;
+    uint32_t sgran = (sgprs > 0u) ? ((sgprs - 1u) / 8u) : 0u;
+    uint32_t rsrc1 = TS_GFX9_RSRC1_BASE | (0xC0u << 12) | ((sgran & 0xFu) << 6) | (vgran & 0x3Fu);
+    uint32_t rsrc2 = 0x00000084u;
+
+    ts_pm4_set_sh2(ib, TS_SH_COMPUTE_PGM_LO,
+                   (uint32_t)((shader_va >> 8) & 0xFFFFFFFFULL),
+                   (uint32_t)((shader_va >> 40) & 0xFFFFFFULL));
+    ts_pm4_set_sh2(ib, TS_SH_COMPUTE_PGM_RSRC1, rsrc1, rsrc2);
+    ts_pm4_set_sh1(ib, TS_SH_COMPUTE_RESOURCE_LIMITS, 0u);
+    ts_pm4_set_sh1(ib, TS_SH_COMPUTE_TMPRING_SIZE, 0u);
+    ts_pm4_set_sh3(ib, TS_SH_COMPUTE_START_X, 0u, 0u, 0u);
+    ts_pm4_set_sh3(ib, TS_SH_COMPUTE_NUM_THREAD_X, local_x, 1u, 1u);
+    ts_pm4_set_sh2(ib, TS_SH_COMPUTE_USER_DATA_0,
+                   (uint32_t)(kernarg_va & 0xFFFFFFFFULL),
+                   (uint32_t)(kernarg_va >> 32));
+}
+
+static inline void ts_pm4_dispatch_w64_gfx9_go(ts_pm4_ib_t *ib, uint32_t workgroups)
+{
+    ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_DISPATCH_DIRECT, 4u));
+    ts_pm4_emit(ib, workgroups);
+    ts_pm4_emit(ib, 1u);
+    ts_pm4_emit(ib, 1u);
+    ts_pm4_emit(ib, TS_GFX9_DISPATCH_W64);
+}
+
+static inline void ts_pm4_dispatch_gfx(ts_pm4_ib_t *ib,
+                                       uint32_t gfx_major,
+                                       uint64_t shader_va,
+                                       uint64_t kernarg_va,
+                                       uint32_t vgprs,
+                                       uint32_t workgroups,
+                                       uint32_t local_x)
+{
+    if (gfx_major < 10u) {
+        ts_pm4_dispatch_w64_gfx9_setup(ib, shader_va, kernarg_va, vgprs, 16u, local_x);
+        ts_pm4_dispatch_w64_gfx9_go(ib, workgroups);
+        ts_pm4_cs_flush(ib);
+    } else {
+        ts_pm4_dispatch_w32(ib, shader_va, kernarg_va, vgprs, workgroups, local_x);
+    }
+}
+
+/* Emit a 1-instruction s_endpgm noop shader for GFX9/GFX10 (0xBF810000) or GFX11 (0xBFB00000). */
+static inline int ts_igpu_emit_noop_kernel(uint32_t gfx_major, uint32_t *code, int max_dw)
+{
+    if (max_dw < 1)
+        return 0;
+    code[0] = (gfx_major >= 11u) ? 0xBFB00000u : 0xBF810000u;
+    return 1;
+}
+
+static inline int ts_igpu_require_gc_range(const ts_igpu_t *g, uint32_t min_major,
+                                           uint32_t max_major, const char *probe)
+{
+    uint32_t got_major = g->compute_ip.hw_ip_version_major;
+    uint32_t got_minor = g->compute_ip.hw_ip_version_minor;
+    if (got_major < min_major || got_major > max_major) {
+        fprintf(stderr,
+                "%s: refusing to run: requires GC %u.x-%u.x, detected GC %u.%u\n",
+                probe, min_major, max_major, got_major, got_minor);
+        return -1;
+    }
+    return 0;
 }
 
 /* Shader probes in this tree emit GFX11 (GC 11.x, RDNA 3) machine code. Refuse to
