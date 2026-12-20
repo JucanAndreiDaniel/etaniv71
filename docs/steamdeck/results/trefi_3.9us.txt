@@ -1,0 +1,33 @@
+Pinned to core 2
+TSC: 2.793 GHz
+Expected tREFI: 3.90 us = 10895 cycles
+Probe page: 2097152 bytes (anon+MADV_HUGEPAGE)
+
+=== CALIBRATING ===
+  500000 probes: median=336 (120.3ns) p90=672 p99=1036 p99.9=1092 p99.99=14196
+  Threshold: 672 (2.0x median)
+  Calibration spikes: 43006 (8.601%)
+
+=== PROBING (20000000 probes) ===
+  Duration: 5.78 s
+  Spikes: 1432064 (7.1603%)
+
+=== PERIODICITY ANALYSIS ===
+  Expected tREFI: 10895 cycles (3.90 us)
+  Intervals: 1432063 total
+  1T (+-15%): 1379831 (96.4%)
+  2T (+-15%): 25438 (1.8%)
+  3T (+-15%): 4582 (0.3%)
+  Other:     22212 (1.6%)
+  Harmonic total: 98.4%
+
+  Histogram peak (near 1T): 10922 cycles (3.91 us), count=770918
+  Expected:                 10895 cycles (3.90 us)
+  Deviation:                0.3%
+  Wide scan [1.5..16.0 us]: peak at 3.93 us (count=846060)
+
+  Spike latency: min=700 avg=851 max=97944 cycles
+  Spike latency: min=250.6 avg=304.8 max=35061.6 ns
+
+  VERDICT: PERIODIC -- 98% of intervals at tREFI harmonics
+  tREFI is visible via clflush timing on this system
