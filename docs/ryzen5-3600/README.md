@@ -1,6 +1,6 @@
 # Ryzen 5 3600 (Zen 2, NVIDIA RTX 3060 Ti) Measurements
 
-First pass of the CPU probes on this Ryzen 5 3600 system. One run each, so treat small
+First pass of the CPU and GPU probes on this Ryzen 5 3600 system. One run each, so treat small
 differences as noise. Raw output is in [`results/`](results/).
 
 ## Platform
@@ -17,12 +17,13 @@ differences as noise. Raw output is in [`results/`](results/).
 | --- | --- |
 | `trefi_probe`, `hedged_read` | Pass |
 | `cpu_ud_pf_probe`, `cpu_rdpru_probe`, `cpu_rdpru_probe32` | Pass |
+| `ngpu_probe` (direct RM + GPFIFO + QMD v3 + SASS `sm_86`) | Pass (0 CUDA deps, all canaries verified) |
 | `igpu_probe` and all other `igpu_*` probes | **Not run, see below** |
 
 There is no AMD GPU or AMDGPU render node here (NVIDIA only), so the
-`igpu_*` probes have nothing to open. `igpu_probe` supports GFX9-GFX11 PM4;
-all probes that emit GFX11 shader code (`ts_rdna3.h`) now refuse to run unless
-the compute IP reports GC 11.x.
+`igpu_*` probes have nothing to open. Direct-to-hardware GPU measurements on the
+RTX 3060 Ti use `ngpu_probe` (raw `/dev/nvidiactl` + `/dev/nvidia0` RM ioctls,
+VRAM USERD, `AMPERE_USERMODE_A` doorbell, QMD v3.00, embedded `sm_86` SASS).
 
 ## 1. DRAM refresh (`trefi_probe`, 20M probes)
 
@@ -85,3 +86,27 @@ the same Pass 2/Pass 3 length-audit results as the Zen 2 Steam Deck
 - Cross-page: splitting `0F 01 FD` at 1/3 or 2/3 gives `#PF` at `RIP+0` with poison untouched; 3/3 executes RDPRU and faults at `RIP+3` with live MPERF. `RW(NX)` and `PROT_NONE` behave identically. The `F0`/VEX prefixed splits end in `#UD`; the 16-byte prefix case faults at splits 1..14 and gives `#GP` at 15/16.
 - Cross-cacheline (offsets 60..64): warm latency is `108` cycles at every offset (no line-split penalty); cold `clflush` is `288–324` cycles. Fault ordering at offsets 62 and 63: `RDPRU;UD2` reports `#UD` at +3 with live MPERF, `UD2;RDPRU` reports `#UD` at +0 with poison untouched, `LD[0];RDPRU` reports `#PF` at +0 with poison untouched, and `RDPRU;LD[0]` reports `#PF` at +3 with live MPERF.
 - The 32-bit probe confirms the same selector/prefix/fault behavior. In 32-bit mode the `REX` byte values are `INC`/`DEC` instructions (for example `41` increments `ECX` to 1 before RDPRU, selecting `APERF`).
+
+## 5. Direct-hardware NVIDIA GPU (`ngpu_probe`, RTX 3060 Ti `sm_86`)
+
+Command: `build/gcc/ngpu_probe` (raw output in [`results/ngpu_probe.txt`](results/ngpu_probe.txt)).
+Zero CUDA / zero `libcuda`: raw RM ioctls (`620.85.02`), `AMPERE_CHANNEL_GPFIFO_A` (`0xc56f`),
+`AMPERE_COMPUTE_B` (`0xc7c0`), QMD v3.00, VRAM `USERD` + `AMPERE_USERMODE_A` (`0xc561`) doorbell,
+embedded `sm_86` SASS blobs with constant-bank-0 parameter passing (`cbuf0+0x160`).
+
+| Metric | Median | Min | Max | Notes |
+| --- | --- | --- | --- | --- |
+| `gpu_spin_kernel_ns` | `719,872 ns` | `719,872 ns` | `1,135,616 ns` | 65,536 dependent adds (`442,784 cyc`, `0.615 GHz` idle P-state; boosts to `261 us` @ `1.70 GHz` when warm) |
+| `gpu_load_dep_ns` | `315 ns` | `156 ns` | `518 ns` | 4 MiB VRAM dependent load chain (16,384 loads, canary verified) |
+| `gpu_load_dep_sysmem_ns` | `922 ns` | `867 ns` | `951 ns` | 4 MiB PCIe snooped sysmem dependent load chain (`+607 ns` / `2.93x` vs VRAM) |
+| `gpu_store_membar_ns` | `166 ns` | `166 ns` | `168 ns` | VRAM `st.global` + `membar.gl` (`~160 ns` barrier cost) |
+| `gpu_store_plain_ns` | `6 ns` | `6 ns` | `6 ns` | VRAM plain `st.global` throughput (no barrier) |
+| `gpu_store_membar_sys_ns` | `167 ns` | `167 ns` | `167 ns` | Sysmem `st.global` + `membar.gl` (stops at GPU global/L2 scope, not PCIe) |
+| `gpu_store_plain_sys_ns` | `6 ns` | `6 ns` | `6 ns` | Sysmem plain `st.global` throughput |
+| `host_sem_only_sync_ns` | `4,378 ns` | `4,310 ns` | `4,723 ns` | Pure GPFIFO + FE semaphore-release RTT (no QMD, zero ioctl) |
+| `host_launch_sync_ns` | `11,406 ns` | `11,218 ns` | `12,337 ns` | Full QMD launch + cache invalidate + completion wait RTT |
+| `host_launch_noinv_ns` | `10,413 ns` | `10,305 ns` | `11,040 ns` | QMD launch without shader cache invalidation (`-993 ns` saved) |
+| `host_launch_only_ns` | `596 ns` | `588 ns` | `600 ns` | 512-deep back-to-back QMD burst kick rate (per-slot QMD ring) |
+| `host_clflush_mapped_ns` | `4 ns` | `4 ns` | `4 ns` | Host `clflush+lfence` per 64 B line on RM sysmem mapping |
+
+- **Hardware notes:** Turing+ `USERD` is allocated in VRAM (`NV01_MEMORY_LOCAL_USER`) and BAR1-mapped via `/dev/nvidia0` (matching `libcuda`); sysmem `USERD` intermittently fails `RM_ALLOC(AMPERE_CHANNEL_GPFIFO_A)` with `NV_ERR_INVALID_ADDRESS` (`30`) when the Linux allocator hands out a physical page outside RM's USERD address window. Each of the 512 rotating pushbuffer slots owns its own 256-byte QMD slot so deep-queue bursts never race with GPU QMD fetch.

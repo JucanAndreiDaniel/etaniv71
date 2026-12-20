@@ -19,16 +19,20 @@ probe; treat small differences as noise on this live system. Raw output is in
 | `trefi_probe`, `hedged_read` | Pass (weak `tREFI` signal, see below) |
 | `cpu_ud_pf_probe`, `cpu_rdpru_probe`, `cpu_rdpru_probe32` | Pass |
 | `igpu_probe` (GTT, VRAM, GTT uncached) | Pass, 0 mismatches (GFX9 PM4 path, run with `sudo`) |
-| All other `igpu_*` probes | **Refused:** require GC 11.x (GFX11/RDNA 3 shader code); `igpu_trefi` verified to refuse on this GFX9 part |
+| `igpu_pm4_bench` (PM4, `CP_COHER_CNTL`, `DMA_DATA`, `WAIT_REG_MEM`, wave64 dispatch) | Pass (GFX9 path, run with `sudo`) |
+| `igpu_kmd_overhead` (Linux submit decomposition, BO reserve, COMPUTE vs GFX) | Pass (GFX9 wave64 noop path, run with `sudo`) |
+| `igpu_iouring_stride` (`io_uring`, DRM syncobj/eventfd, 1-ring vs 4-ring strides) | Pass (GFX9 wave64 noop path, run with `sudo`) |
+| Remaining `igpu_*` probes (`igpu_trefi`, `igpu_uarch`, `igpu_pipe`, etc.) | **Refused:** require GC 11.x (GFX11/RDNA 3 shader code); `igpu_trefi` verified to refuse on this GFX9 part |
 
-`igpu_probe` supports GFX9-GFX11 PM4 directly: on GFX9 it emits the
-6-body-dword `PKT3_ACQUIRE_MEM` packet with a GFX9 `CP_COHER_CNTL` value
-(`GL2_WB_INV` -> `0x88C40000`) instead of the GFX10+ 7-body-dword `GCR_CNTL`
-packet. The render node is `root:render` 0660 and the user is not in `render`, so
-the three runs above used `sudo` (password provided by the operator); no group or
-ACL changes were made. All probes that submit GFX11 shader code (`ts_rdna3.h`)
-refuse to run unless the compute IP reports GC 11.x; on this part (GC 9.0) they
-exit before any BO allocation or command submission.
+`igpu_probe`, `igpu_pm4_bench`, `igpu_kmd_overhead`, and `igpu_iouring_stride`
+support GFX9-GFX11 directly: on GFX9 they emit the 6-body-dword `PKT3_ACQUIRE_MEM`
+packet with GFX9 `CP_COHER_CNTL` values (`GL2_WB_INV` -> `0x88C40000`) and wave64
+compute dispatches (`s_endpgm = 0xBF810000`). The render node is `root:render`
+0660 and the user is not in `render`, so the GPU runs above used `sudo` (password
+provided by the operator); no group or ACL changes were made. All probes that
+submit GFX11 shader code (`ts_rdna3.h`) refuse to run unless the compute IP
+reports GC 11.x; on this part (GC 9.0) they exit before any BO allocation or
+command submission.
 
 ## 1. DRAM refresh (`trefi_probe`, 20M probes)
 
@@ -110,3 +114,37 @@ Commands: `sudo igpu_probe -d /dev/dri/renderD128`, `... --domain vram`, and
   ~27% higher than from GTT (140.3 vs 110.2 ns).
 - The `clflush` spikes concentrate on 2T harmonics (~7.8 us), matching the weak
   `tREFI` signal seen in section 1.
+
+## 6. Deeper GFX9 PM4, `CP_COHER_CNTL`, `DMA_DATA`, Doorbell & Wave64 Dispatch (`igpu_pm4_bench`)
+
+Command: `sudo igpu_pm4_bench` (raw output in [`results/igpu_pm4_bench.txt`](results/igpu_pm4_bench.txt)).
+
+| Operation (GC 9.0, 100 MHz RT clock) | Median | Notes |
+| --- | --- | --- |
+| `PKT3_NOP` (1 DW) | `60.0 ns/pkt` | 256/IB |
+| `PKT3_WRITE_DATA` (32-bit, `WR_CONFIRM`) | `149.5 ns/pkt` | 256/IB |
+| `PKT3_COPY_DATA` (64-bit mem->mem) | `425.2 ns/pkt` | 256/IB |
+| `PKT3_EVENT_WRITE` (`CS_PARTIAL_FLUSH`) | `58.8 ns/pkt` | 256/IB |
+| `ACQUIRE_MEM GL0/GL1_INV` (`0x88400000`) | `167.3 ns/pkt` | Same for `ICACHE_INV` (`166.7 ns`) |
+| `ACQUIRE_MEM GL2_WB` (`0x80040008`, WB only) | `340.8 ns/pkt` | L2 writeback without invalidate |
+| `ACQUIRE_MEM GL2_WB_INV` (`0x88C40000`) / `ALL_INV` | `400.8 ns/pkt` | Full and range-scoped (4 KiB / 64 KiB) identical (`400.9 ns`) on clean L2 |
+| `PKT3_DMA_DATA` 1 MiB VRAM fill / copy | `45.4 GB/s` / `19.8 GB/s` | 64 KiB: `25.6` / `16.2 GB/s`; 256 KiB: `39.7` / `19.7 GB/s` |
+| `PKT3_DMA_DATA` 1 MiB GTT fill / copy | `38.3 GB/s` / `13.0 GB/s` | VRAM copy is `1.52x` faster than GTT |
+| `WAIT_REG_MEM -> WRITE_DATA` doorbell RTT | `33.94 us` (min `32.41 us`) | 256-iter zero-ioctl ring-trap doorbell |
+| Wave64 noop dispatch (N=1 -> N=256 pipelined) | `440.0 ns` -> `65.9 ns/disp` | 1 setup, no per-dispatch flush (`6.7x` amortization) |
+| Wave64 noop dispatch (per-dispatch flush + L0/L1 inv) | `720.0 ns` -> `440.8 ns/disp` | `6.7x` slower than pipelined back-to-back dispatches |
+
+## 7. Linux KMD Submit Overhead & `io_uring`/Syncobj Strides (`igpu_kmd_overhead`, `igpu_iouring_stride`)
+
+Commands: `sudo igpu_kmd_overhead` ([`results/igpu_kmd_overhead.txt`](results/igpu_kmd_overhead.txt))
+and `sudo igpu_iouring_stride` ([`results/igpu_iouring_stride.txt`](results/igpu_iouring_stride.txt)).
+
+- **Submit round-trip (`igpu_kmd_overhead`):**
+  - Warm `AMDGPU_CS` ioctl: `p50 = 9.22 us`; warm `CS + WAIT_CS` total RTT: `p50 = 35.27 us` (GPU noop exec `0.80 us`); warm `CS + CPU spin` RTT: `p50 = 18.65 us` (min `15.78 us`).
+  - Cold (2 ms idle) `CS + WAIT_CS`: `p50 = 311.28 us` (GFXOFF wake).
+  - `AMDGPU_HW_IP_COMPUTE` vs `AMDGPU_HW_IP_GFX` (NOP IB): identical (`36.11 us` vs `36.74 us`).
+  - BO reservation cost: `9.08–16.62 us` (0–4 BOs) rising to `21.23 us` at 12 BOs.
+- **`io_uring` & syncobj strides (`igpu_iouring_stride`):**
+  - `io_uring_setup` is available (`default`, `SINGLE_ISSUER|COOP`, `DEFER_TASKRUN`, `SQPOLL`); `IORING_OP_URING_CMD` on `/dev/dri/renderD128` returns `-95` (`EOPNOTSUPP`).
+  - Per-primitive p50: `SYNCOBJ_CREATE+DESTROY` `6.15 us`, `SYNCOBJ_RESET` `4.19 us`, `SYNCOBJ_EVENTFD` `4.33 us`, `SYNC_FILE` export+close `5.66 us`.
+  - Peak throughput: **1-ring** `93.2 k/s` (`GTT_SPIN` N=16) / `92.2 k/s` (`io_uring POLL_ADD` N=32); **4-ring** `134.7 k/s` (`AMDGPU_WAIT_CS` N=64, `7.43 us/IB`) and `134.1 k/s` (`GTT_SPIN` N=32, `7.46 us/IB`).
