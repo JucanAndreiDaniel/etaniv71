@@ -16,7 +16,8 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 - `src/igpu_ring_trap.c` — GFX1103 ring scheduling (1..16 IB chunks, multi-ctx, flags), userspace ring traps with dynamic `PKT3_INDIRECT_BUFFER` (`CHAIN=0` GFX IB2 / `CHAIN=1` Compute tail-chain), dual-ring ping-pong handoff, cross-ring trap isolation, `s_trap 1`, and MES per-queue watchdog ring reset costs (`--test-reset`).
 - `src/igpu_ib_sg.c` — IB-packet cached GL2 scatter/gather (`PKT3_DMA_DATA` `USING_L2` + `CP_SYNC=0` on GFX vs MEC, `PKT3_COPY_DATA` `TC_L2` ME & PFP isolated/overlapped, `PKT3_WRITE_DATA`, `PKT3_INDIRECT_BUFFER` cache policy) and full `4B..4096B x 1..256` IB-vs-shader crossover matrix.
 - `src/igpu_cache_waves.c` — Dynamic cache/uncached status switching (`AMDGPU_VA_OP_REPLACE` vs 0 ns Dual-VA BO aliasing), GFX1103 `MTYPE_UC` GL2-bypass / L0-hit verification, big-wave streaming & Hot-LUT+Stream speedup (`16..4096` waves), and two-phase producer->consumer cache transitions.
-- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `09-cache-status-big-wave-kernels.md`).
+- `src/igpu_hazards.c` — Performance hazard hunter measuring WC/VRAM CPU readback, dirty `GL2_WB_INV` explosion, sparse stores, misaligned `b128`, atomic hotspots, VGPR/LDS occupancy cliffs, wave underfill & tail quantization, lane stride & GTT TLB cliffs, pow2 aliasing, zero-MLP `vmcnt(0)`, and lane divergence.
+- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `10-must-avoids-and-perf-hazards.md`).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -77,6 +78,9 @@ make all
 
 # GFX1103 dynamic cache/uncached status switching for big-wave kernels
 ./build/gcc/igpu_cache_waves
+
+# GFX1103 & Linux amdgpu severe performance hazard hunter ("must-avoids")
+./build/gcc/igpu_hazards
 ```
 
 ## xspe `tools/xcc` additions
