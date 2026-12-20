@@ -1,13 +1,13 @@
 # Ryzen 7 5825U (Zen 3, Barcelo Vega iGPU, PCI `1002:15e7`) Measurements
 
-First pass of the CPU probes on this TrueNAS system. One clean capture per probe;
-treat small differences as noise on this live system. Raw output is in
+First pass of the CPU and GPU probes on this TrueNAS system. One clean capture per
+probe; treat small differences as noise on this live system. Raw output is in
 [`results/`](results/).
 
 ## Platform
 
 - **CPU:** `AMD Ryzen 7 5825U with Radeon Graphics`, Zen 3 (Barcelo), family 25 model 80 stepping 0, microcode `0xa500011`, 8C/16T, L1d 32 KiB/core, L1i 32 KiB/core, L2 512 KiB/core, L3 16 MiB, TSC `1.996 GHz`
-- **GPU:** AMD Barcelo iGPU, PCI `1002:15e7`, `amdgpu` (`renderD128`); Vega-class GFX9 (gfx90c class)
+- **GPU:** AMD Barcelo iGPU, PCI `1002:15e7`, `amdgpu` (`renderD128`), family 142, GC `9.0` (gfx90c class), 8 CUs, wave64, compute rings `0xf`, IB align `32/32`, GPU clock counter `100.00 MHz` (`10 ns/tick`), `4096 MiB` VRAM (all CPU-visible), `60195 MiB` GTT
 - **Memory:** 58 GiB RAM (live system with background services)
 - **Kernel:** Linux `6.18.52-production+truenas`, TrueNAS `27.0.0-RC.1`, governor `performance`, normal user (no root)
 - **Build:** static C99 binaries cross-built on the Ryzen 5 3600 system with `gcc 16.2.1`, staged in `/var/tmp` because `/home` and `/tmp` are mounted `noexec`. This system has no C compiler installed.
@@ -18,15 +18,17 @@ treat small differences as noise on this live system. Raw output is in
 | --- | --- |
 | `trefi_probe`, `hedged_read` | Pass (weak `tREFI` signal, see below) |
 | `cpu_ud_pf_probe`, `cpu_rdpru_probe`, `cpu_rdpru_probe32` | Pass |
-| `igpu_probe` | **Not run:** `/dev/dri/renderD128` is `root:render` 0660 and the user is not in `render` (no passwordless sudo); GFX9 PM4 path now supported |
-| All other `igpu_*` probes | **Not run:** require GC 11.x (GFX11/RDNA 3 shader code) and refuse on GFX9 |
+| `igpu_probe` (GTT, VRAM, GTT uncached) | Pass, 0 mismatches (GFX9 PM4 path, run with `sudo`) |
+| All other `igpu_*` probes | **Refused:** require GC 11.x (GFX11/RDNA 3 shader code); `igpu_trefi` verified to refuse on this GFX9 part |
 
-The Barcelo iGPU is a Vega-class (GFX9) part. `igpu_probe` now has a GFX9
-`PKT3_ACQUIRE_MEM` path, so it could run on this GPU, but the render node is not
-accessible to the normal user account and no passwordless root access is
-available. Opening `/dev/dri/renderD128` returns `Permission denied`.
-The other `igpu_*` probes still submit GFX11 shader code (`ts_rdna3.h`) and now
-refuse to run unless the compute IP reports GC 11.x.
+`igpu_probe` supports GFX9-GFX11 PM4 directly: on GFX9 it emits the
+6-body-dword `PKT3_ACQUIRE_MEM` packet with a GFX9 `CP_COHER_CNTL` value
+(`GL2_WB_INV` -> `0x88C40000`) instead of the GFX10+ 7-body-dword `GCR_CNTL`
+packet. The render node is `root:render` 0660 and the user is not in `render`, so
+the three runs above used `sudo` (password provided by the operator); no group or
+ACL changes were made. All probes that submit GFX11 shader code (`ts_rdna3.h`)
+refuse to run unless the compute IP reports GC 11.x; on this part (GC 9.0) they
+exit before any BO allocation or command submission.
 
 ## 1. DRAM refresh (`trefi_probe`, 20M probes)
 
@@ -86,3 +88,25 @@ maximum drops from 62.8 us to 17.7 us (quiet) and from 82.1 us to 22.8 us
 - Cross-page: splitting `0F 01 FD` at 1/3 or 2/3 gives `#PF` at `RIP+0` with poison untouched; 3/3 executes RDPRU and faults at `RIP+3` with live MPERF. `RW(NX)` and `PROT_NONE` behave identically. The `F0`/VEX prefixed splits end in `#UD`; the 16-byte prefix case faults at splits 1..14 and gives `#GP` at 15/16.
 - Cross-cacheline (offsets 60..64): warm latency is `140` cycles at every offset (no line-split penalty); cold `clflush` is `260–280` cycles. Fault ordering at offsets 62 and 63: `RDPRU;UD2` reports `#UD` at +3 with live MPERF, `UD2;RDPRU` reports `#UD` at +0 with poison untouched, `LD[0];RDPRU` reports `#PF` at +0 with poison untouched, and `RDPRU;LD[0]` reports `#PF` at +3 with live MPERF.
 - The 32-bit probe confirms the same selector/prefix/fault behavior. In 32-bit mode the `REX` byte values are `INC`/`DEC` instructions (for example `41` increments `ECX` to 1 before RDPRU, selecting `APERF`).
+
+## 5. iGPU PM4 writes (`igpu_probe`, 256 writes + flushes)
+
+Commands: `sudo igpu_probe -d /dev/dri/renderD128`, `... --domain vram`, and
+`... --uncached` (500,000 CPU `clflush` probes).
+
+| Target | GPU time per write + flush | Host submit + wait | CPU `clflush` read: median | p99 | p99.9 |
+| --- | --- | --- | --- | --- | --- |
+| GTT | `3330.5 ns` | `1873.3 us` | `110.2 ns` | `521.0 ns` | `561.1 ns` |
+| VRAM | `2840.9 ns` | `1734.9 us` | `140.3 ns` | `531.0 ns` | `611.2 ns` |
+| GTT, `MTYPE_UC` | `2389.7 ns` | `1635.6 us` | `120.2 ns` | `511.0 ns` | `551.1 ns` |
+
+- All three runs passed with 0 mismatches, both for the magic/sentinel values and
+  all 256 direct PM4 writes. No new `amdgpu` errors appeared in `dmesg`.
+- The 100 MHz GPU clock counter has 10 ns ticks. Write+flush times here are
+  roughly half the Ryzen 5 3550H's (~6.2-6.4 us), consistent with the higher
+  counter rate and a live system.
+- Unlike the Ryzen 5 3550H, `MTYPE_UC` was the *fastest* target here
+  (`2389.7 ns` vs `3330.5 ns` for NC GTT). CPU reads from VRAM have a median
+  ~27% higher than from GTT (140.3 vs 110.2 ns).
+- The `clflush` spikes concentrate on 2T harmonics (~7.8 us), matching the weak
+  `tREFI` signal seen in section 1.
