@@ -17,7 +17,9 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 - `src/igpu_ib_sg.c` — IB-packet cached GL2 scatter/gather (`PKT3_DMA_DATA` `USING_L2` + `CP_SYNC=0` on GFX vs MEC, `PKT3_COPY_DATA` `TC_L2` ME & PFP isolated/overlapped, `PKT3_WRITE_DATA`, `PKT3_INDIRECT_BUFFER` cache policy) and full `4B..4096B x 1..256` IB-vs-shader crossover matrix.
 - `src/igpu_cache_waves.c` — Dynamic cache/uncached status switching (`AMDGPU_VA_OP_REPLACE` vs 0 ns Dual-VA BO aliasing), GFX1103 `MTYPE_UC` GL2-bypass / L0-hit verification, big-wave streaming & Hot-LUT+Stream speedup (`16..4096` waves), and two-phase producer->consumer cache transitions.
 - `src/igpu_hazards.c` — Performance hazard hunter measuring WC/VRAM CPU readback, dirty `GL2_WB_INV` explosion, sparse stores, misaligned `b128`, atomic hotspots, VGPR/LDS occupancy cliffs, wave underfill & tail quantization, lane stride & GTT TLB cliffs, pow2 aliasing, zero-MLP `vmcnt(0)`, and lane divergence.
-- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `10-must-avoids-and-perf-hazards.md`).
+- `src/igpu_vcn_media.c` — VCN 4.0 hardware H.264 1080p encode & decode via Vulkan Video (`VK_KHR_video_encode_h264`/`decode_h264`) on synthetic moving NV12 frames (42.4 dB PSNR round-trip) + concurrent RDNA 3 main-wave degradation benchmark (ALU, DRAM copy, Hot-LUT+Stream, KMD RTT).
+- `src/igpu_iouring_stride.c` — Raw `io_uring` capability/syscall probe + DRM `syncobj` / `sync_file` / `DRM_IOCTL_SYNCOBJ_EVENTFD` / `epoll` / `AMDGPU_WAIT_CS` / GTT-spin stride scaling (`N=1..64`, 1 vs 4 compute rings).
+- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `12-iouring-and-drm-syncobj-strides.md`).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -81,6 +83,12 @@ make all
 
 # GFX1103 & Linux amdgpu severe performance hazard hunter ("must-avoids")
 ./build/gcc/igpu_hazards
+
+# VCN 4.0 synthetic 1080p H.264 encode/decode & concurrent main-wave degradation suite
+./build/gcc/igpu_vcn_media
+
+# io_uring & DRM syncobj/sync_file/eventfd stride comparison suite
+./build/gcc/igpu_iouring_stride
 ```
 
 ## xspe `tools/xcc` additions

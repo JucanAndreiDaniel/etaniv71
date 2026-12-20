@@ -34,7 +34,8 @@ Cross-referenced hazards from earlier suites: `src/igpu_pipe.c`, `src/igpu_uarch
 | **17** | **32-way LDS bank conflicts (`tid * 128`) & quarter-rate `v_mul_lo_u32`** | **`1.86x` LDS (`65.6` vs `35.2 cyc`); `2.2x` MUL32 (`5.55` vs `2.5 cyc`)** | Pad LDS rows by +4B; replace `v_mul_lo_u32` with `v_lshl_add_u32` / `v_mul_u32_u24` |
 | **18** | **All-cached big-wave streaming thrashing a `2 MiB` Hot LUT** | **`1.75x–1.79x` slower (`1719 us` vs `969 us`)** | Move streaming buffers to `DualVA(MTYPE_UC)` (`1.78x`) or tag ISA `slc=1` (`1.59x`) |
 | **19** | **Power-of-two wave/loop stride aliasing (`16–64 KiB` on 4 TCCs)** | **`1.48x` slower (`60.4 us` vs `40.8 us` padded)** | Pad 2D row/wave strides by `+256B` (non-power-of-two) |
-| **20** | **Non-`VM_ALWAYS_VALID` BO lists, `MTYPE_NC` default, misaligned `b128`, `VA_OP_REPLACE` mid-frame** | **`1.27x–2.2x` (`+0.68 us/BO`, `+33%` L0 lat, `+27%` copy, `+150 us` split-CS)** | Use `VM_ALWAYS_VALID`, `MTYPE_DEFAULT`, 16B alignment, and Dual-VA aliasing |
+| **20** | **Concurrent high-FPS VCN 4.0 media load during DRAM-bound waves** | **`+19%` (enc) / `+24%` (dec) / `+52%` (enc+dec) DRAM copy slowdown (`-34%` GB/s)** | Schedule heavy VCN transcode/multi-stream decode away from DRAM-bound compute (ALU waves unaffected) |
+| **21** | **Non-`VM_ALWAYS_VALID` BO lists, `MTYPE_NC` default, misaligned `b128`, `VA_OP_REPLACE` mid-frame, per-CS `SYNCOBJ_TIMELINE`/`sync_file` churn** | **`1.15x–2.2x` (`+0.68 us/BO`, `+33%` L0 lat, `+27%` copy, `+150 us` split-CS, `+3.5–4.9 us/fence`)** | Use `VM_ALWAYS_VALID`, `MTYPE_DEFAULT`, 16B alignment, Dual-VA aliasing, plain `AMDGPU_WAIT_CS` (or `SYNCOBJ_EVENTFD` for async loops) |
 
 ---
 
