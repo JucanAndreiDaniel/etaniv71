@@ -1,0 +1,57 @@
+# Minimal-dependency Makefile for Tailslayer (Raw C99)
+#
+# Targets:
+#   make          Build with system C compiler (CC, default cc) into build/gcc/
+#   make xcc      Build with xspe's tools/xcc into build/xcc/
+#   make all      Build both gcc and xcc targets
+#   make clean    Remove build artifacts
+
+CC       ?= cc
+XCC      ?= ../xspe/build/tools/xcc/xcc
+CFLAGS   ?= -std=c99 -O2 -Wall -Wextra -D_GNU_SOURCE -Iinclude
+XCCFLAGS ?= -std=c99 -O2 -Wall -Wextra -D_GNU_SOURCE -Iinclude
+
+BENCH_SRCS = src/benchmark/app_config.c \
+             src/benchmark/stats.c \
+             src/benchmark/benchmark.c \
+             src/benchmark/main.c
+
+GCC_DIR = build/gcc
+XCC_DIR = build/xcc
+
+.PHONY: default gcc xcc all clean
+
+default: gcc
+
+gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example
+
+xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example
+
+all: gcc xcc
+
+$(GCC_DIR) $(XCC_DIR):
+	@mkdir -p $@
+
+$(GCC_DIR)/trefi_probe: src/trefi_probe.c include/tailslayer/ts_hw.h | $(GCC_DIR)
+	$(CC) $(CFLAGS) src/trefi_probe.c -o $@ -lm
+
+$(GCC_DIR)/hedged_read: $(BENCH_SRCS) include/tailslayer/ts_hw.h | $(GCC_DIR)
+	$(CC) $(CFLAGS) $(BENCH_SRCS) -o $@ -pthread -lm
+
+$(GCC_DIR)/tailslayer_example: src/tailslayer_example.c include/tailslayer/hedged_reader.h include/tailslayer/ts_hw.h | $(GCC_DIR)
+	$(CC) $(CFLAGS) src/tailslayer_example.c -o $@ -pthread
+
+$(XCC_DIR)/trefi_probe: src/trefi_probe.c include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) src/trefi_probe.c -o $@ -lm
+
+$(XCC_DIR)/trefi_probe_standalone: src/trefi_probe.c include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) --standalone src/trefi_probe.c -o $@ -lm
+
+$(XCC_DIR)/hedged_read: $(BENCH_SRCS) include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) $(BENCH_SRCS) -o $@ -pthread -lm
+
+$(XCC_DIR)/tailslayer_example: src/tailslayer_example.c include/tailslayer/hedged_reader.h include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) src/tailslayer_example.c -o $@ -pthread
+
+clean:
+	rm -rf build

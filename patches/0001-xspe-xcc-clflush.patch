@@ -1,0 +1,172 @@
+diff --git a/src/isa/cbc/sys.lisp b/src/isa/cbc/sys.lisp
+index a44cb7f..72527fe 100644
+--- a/src/isa/cbc/sys.lisp
++++ b/src/isa/cbc/sys.lisp
+@@ -154,6 +154,7 @@
+ ;;;;                                   new/old are 32-byte packed itimerval (four signed
+ ;;;;                                   64-bit words: interval sec/usec, value sec/usec);
+ ;;;;                                   new 0 with old non-0 queries getitimer
++;;;;  84 clflush (addr)             -> 0; flush cache line containing addr (x86 clflush / aarch64 dc civac)
+ ;;;;
+ ;;;; A path is a string ending in a zero byte.
+ 
+@@ -243,6 +244,7 @@
+ (defconstant +sys-wait-line+ 81)
+ (defconstant +sys-rdtsc+ 82)
+ (defconstant +sys-setitimer+ 83)
++(defconstant +sys-clflush+ 84)
+ (defconstant +sys-enoent+ 2)
+ (defconstant +sys-ebadf+ 9)
+ (defconstant +sys-enosys+ 38)
+diff --git a/tools/cbcaot/linux_rt.c b/tools/cbcaot/linux_rt.c
+index ba460cc..933be2f 100644
+--- a/tools/cbcaot/linux_rt.c
++++ b/tools/cbcaot/linux_rt.c
+@@ -2589,10 +2589,20 @@ int64_t CTIL_N(host_cbc_sys)(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2,
+ 			return lsys2(LNR_getitimer, (long)a0, (long)a2);
+ 		return -L_EFAULT;
+ 	}
++	case 84: { /* clflush (addr) -> 0 */
++#if defined(__x86_64__)
++		__asm__ volatile("clflush (%0)" : : "r"((const void *)(uintptr_t)a0) : "memory");
++#elif defined(__aarch64__)
++		__asm__ volatile("dc civac, %0" : : "r"((const void *)(uintptr_t)a0) : "memory");
++#else
++		(void)a0;
++#endif
++		return 0;
++	}
+ 	}
+ 	rt_err("cbc sys ");
+ 	rt_err_u64(k);
+-	rt_err(": no such call (src/isa/cbc/sys.lisp: 1 to 83 reach the host, 0 ends the program in the bitcode): -ENOSYS\n");
++	rt_err(": no such call (src/isa/cbc/sys.lisp: 1 to 84 reach the host, 0 ends the program in the bitcode): -ENOSYS\n");
+ 	return -L_ENOSYS;
+ }
+ 
+diff --git a/tools/cbcaot/syslin.lisp b/tools/cbcaot/syslin.lisp
+index ae49ab5..7989824 100644
+--- a/tools/cbcaot/syslin.lisp
++++ b/tools/cbcaot/syslin.lisp
+@@ -115,7 +115,8 @@
+       (78 :direct        4   53       199)           ; socketpair
+       (81 :pause         0  nil       nil)           ; wait-line -> pause / yield
+       (82 :rdtsc         0  nil       nil)           ; rdtsc -> rdtsc / mrs cntvct_el0
+-      (83 :itimer        3 (38 . 36) (103 . 102))))  ; setitimer / getitimer
++      (83 :itimer        3 (38 . 36) (103 . 102))    ; setitimer / getitimer
++      (84 :clflush       1  nil       nil)))         ; clflush -> clflush [rdi] / dc civac, x0
+ 
+   ;; Linux x86-64 syscall argument register numbers: rdi(7) rsi(6) rdx(2) r10(10) r8(8) r9(9)
+   ;; Note: :context is r10 and :membase is r9, so we load r3->r10 LAST after saving r9/r10!
+@@ -249,6 +250,11 @@
+            (rec-x86 (rec-form shl.r/m64.imm8) 0 2 0 32)
+            (rec-x86 (rec-form or.r/m64.r64) 2 0 0 0)
+            (rec-store-gpr 0 0)))
++        (:clflush
++         `((rec-load-gpr 7 0)
++           (syslin-x86-raw3 #x0F #xAE #x3F)
++           (rec-mov-imm 0 0)
++           (rec-store-gpr 0 0)))
+         (:helper
+          `((aot-with-saved-ctx
+              (rec-mov 7 (rec-reg :context))
+@@ -394,6 +400,11 @@
+         (:rdtsc
+          `((rec-a64 #xD53BE040)
+            (rec-store-gpr 0 0)))
++        (:clflush
++         `((rec-load-gpr 0 0)
++           (rec-a64 #xD50B7E20)
++           (rec-mov-imm 0 0)
++           (rec-store-gpr 0 0)))
+         (:helper
+          `((rec-mov 0 (rec-reg :context))
+            (rec-emit-entry-call (syslin-helper-sym ,a64) 2)
+@@ -430,6 +441,15 @@
+         *rec-pos* (+ *rec-pos* 2))
+   nil)
+ 
++(defun syslin-x86-raw3 (b0 b1 b2)
++  "append 3 raw x86-64 opcode bytes to *rec-code*"
++  (declare (type u8 b0 b1 b2))
++  (setf (aref *rec-code* *rec-pos*) b0
++        (aref *rec-code* (+ *rec-pos* 1)) b1
++        (aref *rec-code* (+ *rec-pos* 2)) b2
++        *rec-pos* (+ *rec-pos* 3))
++  nil)
++
+ (defmacro define-syslin-lower ()
+   "generate REC-AOT-SYS-NATIVE for the build host from *SYSLIN-SPEC*"
+   (let ((hk (aot-host-key)))
+diff --git a/tools/ctil/resolute/unix/unix.c b/tools/ctil/resolute/unix/unix.c
+index 67c8aff..dfb14ab 100644
+--- a/tools/ctil/resolute/unix/unix.c
++++ b/tools/ctil/resolute/unix/unix.c
+@@ -2212,6 +2212,20 @@ static int64_t cbc_sys_mt_sock(uint32_t k, uint64_t a0, uint64_t a1, uint64_t a2
+ 		}
+ 		return 0;
+ 	}
++	case 84: { /* clflush (addr) -> 0 */
++#if CTIL_WMEM_NATIVE
++#if (defined(__x86_64__) || defined(__i386__)) && !defined(__xspe_cc__)
++		__asm__ __volatile__("clflush (%0)" : : "r"((const void *)(uintptr_t)a0) : "memory");
++#elif defined(__aarch64__) && !defined(__xspe_cc__)
++		__asm__ __volatile__("dc civac, %0" : : "r"((const void *)(uintptr_t)a0) : "memory");
++#else
++		(void)a0;
++#endif
++#else
++		(void)a0;
++#endif
++		return 0;
++	}
+ 	}
+ 	return cbc_err(ENOSYS);
+ }
+diff --git a/tools/xcc/src/lexpr.lisp b/tools/xcc/src/lexpr.lisp
+index fb99ec4..c254693 100644
+--- a/tools/xcc/src/lexpr.lisp
++++ b/tools/xcc/src/lexpr.lisp
+@@ -933,6 +933,21 @@
+          (return-from misc-builtin-call 1))
+        (word +o-fence+ 0 0 0 0)
+        1)
++      ((name-is nm "_mm_mfence")
++       (when (/= na 0)
++         (lrefuse "_mm_mfence with " (:udec na) " arguments: it takes none")
++         (return-from misc-builtin-call 1))
++       (word +o-fence+ 0 0 0 0)
++       1)
++      ((name-is nm "_mm_clflush")
++       (when (/= na 1)
++         (lrefuse "_mm_clflush with " (:udec na) " arguments: it takes one")
++         (return-from misc-builtin-call 1))
++       (deep (+ d 2))
++       (argument n ft 0 d)
++       (unless (lw-ok) (return-from misc-builtin-call 1))
++       (emit-sys-builtin n d 84 1)
++       1)
+       ((name-is nm "__rdtsc")
+        (when (/= na 0)
+          (lrefuse "__rdtsc with " (:udec na) " arguments: it takes none")
+diff --git a/tools/xcc/src/ppdata.lisp b/tools/xcc/src/ppdata.lisp
+index 38ebc3d..7e65992 100644
+--- a/tools/xcc/src/ppdata.lisp
++++ b/tools/xcc/src/ppdata.lisp
+@@ -259,7 +259,7 @@ int __cf_signbit(double x);
+ #endif
+ ")
+         ("immintrin.h"
+-         "typedef struct __cf_m128i { long __v[2]; } __m128i; typedef struct __cf_m256i { long __v[4]; } __m256i; typedef struct __cf_m512i { long __v[8]; } __m512i; typedef struct __cf_m128 { float __v[4]; } __m128; typedef struct __cf_m256 { float __v[8]; } __m256; typedef struct __cf_m512 { float __v[16]; } __m512; typedef struct __cf_m128d { double __v[2]; } __m128d; typedef struct __cf_m256d { double __v[4]; } __m256d; typedef struct __cf_m512d { double __v[8]; } __m512d; unsigned long long __rdtsc(void); void _mm_lfence(void); void _mm_pause(void);
++         "typedef struct __cf_m128i { long __v[2]; } __m128i; typedef struct __cf_m256i { long __v[4]; } __m256i; typedef struct __cf_m512i { long __v[8]; } __m512i; typedef struct __cf_m128 { float __v[4]; } __m128; typedef struct __cf_m256 { float __v[8]; } __m256; typedef struct __cf_m512 { float __v[16]; } __m512; typedef struct __cf_m128d { double __v[2]; } __m128d; typedef struct __cf_m256d { double __v[4]; } __m256d; typedef struct __cf_m512d { double __v[8]; } __m512d; unsigned long long __rdtsc(void); void _mm_lfence(void); void _mm_mfence(void); void _mm_pause(void); void _mm_clflush(const void *p);
+ ")
+         ("x86intrin.h"
+          "#include <immintrin.h>
+@@ -386,6 +386,7 @@ int __cf_signbit(double x);
+ #define XCC_SYS_WAIT_LINE 81
+ #define XCC_SYS_RDTSC 82
+ #define XCC_SYS_SETITIMER 83
++#define XCC_SYS_CLFLUSH 84
+ ")
+         ("stdarg.h"
+          "typedef char *va_list; char *__xcc_va_area(void);
