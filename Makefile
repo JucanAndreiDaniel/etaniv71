@@ -23,7 +23,7 @@ XCC_DIR = build/xcc
 
 default: gcc
 
-gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example $(GCC_DIR)/igpu_probe $(GCC_DIR)/igpu_trefi $(GCC_DIR)/igpu_uarch $(GCC_DIR)/igpu_pipe $(GCC_DIR)/igpu_kmd_overhead $(GCC_DIR)/igpu_ring_trap $(GCC_DIR)/igpu_ib_sg $(GCC_DIR)/igpu_cache_waves $(GCC_DIR)/igpu_hazards $(GCC_DIR)/igpu_iouring_stride $(GCC_DIR)/igpu_vcn_media $(GCC_DIR)/igpu_vcn_compute_coop $(GCC_DIR)/igpu_inval_plan
+gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example $(GCC_DIR)/igpu_probe $(GCC_DIR)/igpu_trefi $(GCC_DIR)/igpu_uarch $(GCC_DIR)/igpu_pipe $(GCC_DIR)/igpu_kmd_overhead $(GCC_DIR)/igpu_ring_trap $(GCC_DIR)/igpu_ib_sg $(GCC_DIR)/igpu_cache_waves $(GCC_DIR)/igpu_hazards $(GCC_DIR)/igpu_iouring_stride $(GCC_DIR)/igpu_vcn_media $(GCC_DIR)/igpu_vcn_compute_coop $(GCC_DIR)/igpu_inval_plan $(GCC_DIR)/cpu_ud_pf_probe
 
 xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example $(XCC_DIR)/igpu_probe $(XCC_DIR)/igpu_probe_standalone $(XCC_DIR)/igpu_trefi $(XCC_DIR)/igpu_trefi_standalone $(XCC_DIR)/igpu_uarch $(XCC_DIR)/igpu_uarch_standalone $(XCC_DIR)/igpu_pipe $(XCC_DIR)/igpu_pipe_standalone $(XCC_DIR)/igpu_kmd_overhead $(XCC_DIR)/igpu_kmd_overhead_standalone
 
@@ -79,6 +79,9 @@ $(GCC_DIR)/igpu_vcn_compute_coop: src/igpu_vcn_compute_coop.c include/tailslayer
 
 $(GCC_DIR)/igpu_inval_plan: src/igpu_inval_plan.c include/tailslayer/ts_rdna3.h include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(GCC_DIR)
 	$(CC) $(CFLAGS) src/igpu_inval_plan.c -o $@ -lm
+
+$(GCC_DIR)/cpu_ud_pf_probe: src/cpu_ud_pf_probe.c include/tailslayer/ts_x86_isa.h | $(GCC_DIR)
+	$(CC) $(CFLAGS) src/cpu_ud_pf_probe.c -o $@
 
 $(XCC_DIR)/trefi_probe: src/trefi_probe.c include/tailslayer/ts_hw.h | $(XCC_DIR)
 	$(XCC) $(XCCFLAGS) src/trefi_probe.c -o $@ -lm
