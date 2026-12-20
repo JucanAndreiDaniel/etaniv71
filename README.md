@@ -23,7 +23,8 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 - `src/igpu_inval_plan.c` — Surgical `GCR_CNTL` invalidation matrix, `GL2_RANGE=2` range flush vs `ALL`, beneficial `GL2_DISCARD` on dead dirty scratch, and multi-ring parallel invalidation plans (Ring 0 work || Ring 1 flush).
 - `include/tailslayer/ts_x86_isa.h` & `scripts/gen_x86_isa_table.py` — Complete 2,646-form x86-64 ISA encoding table & C99 emitter extracted from `scarletnx/xspe` (zero mismatches).
 - `src/cpu_ud_pf_probe.c` — AMD `#UD`-before-`#PF` exception priority & JIT spurious `SIGILL`/`SIGSEGV` categorizer across all 2,646 `xspe` x86-64 forms (reg + mem, NX & `PROT_NONE`), exhaustive 1B/`0F`/`0F38`/`0F3A`/`8F`(XOP)/`VEX`/`EVEX` opcode-space audits, `REX+VEX/EVEX` prefix collisions, `>15B` `#GP`-before-`#PF`, and `0x66` near-branch `RIP16` truncation.
-- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `15-amd-ud-before-pf-and-jit-faults.md`).
+- `src/cpu_rdpru_probe.c` & `src/cpu_rdpru_probe32.c` — 64-bit & zero-glibc freestanding 32-bit ELF32 (`Intel 80386`) AMD `RDPRU` (`0F 01 FD`) probes characterizing allowed `ECX` registers, `RAX`/`RDX`/`RCX` (`EAX`/`EDX`/`ECX`) & flags behaviour, legacy/REX/VEX/EVEX prefixes, and cross-page / cross-cacheline fault register states.
+- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `16-amd-rdpru-characterization.md`).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -102,6 +103,10 @@ make all
 
 # AMD #UD-before-#PF & JIT spurious SIGILL/SIGSEGV categorizer (xspe x86-64 ISA)
 ./build/gcc/cpu_ud_pf_probe [--section 1|2|3|all] [--page2 rw|none|both] [--csv] [--verbose]
+
+# AMD RDPRU (0F 01 FD) 64-bit & freestanding 32-bit ELF32 characterization
+./build/gcc/cpu_rdpru_probe
+./build/gcc/cpu_rdpru_probe32
 ```
 
 ## xspe `tools/xcc` additions
