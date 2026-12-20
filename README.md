@@ -21,7 +21,9 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 - `src/igpu_iouring_stride.c` — Raw `io_uring` capability/syscall probe + DRM `syncobj` / `sync_file` / `DRM_IOCTL_SYNCOBJ_EVENTFD` / `epoll` / `AMDGPU_WAIT_CS` / GTT-spin stride scaling (`N=1..64`, 1 vs 4 compute rings).
 - `src/igpu_vcn_compute_coop.c` — Shared VCN 4.0 + RDNA 3 compute cooperative throughput across 4 cache strategies (Cache Warmed, Cache Cold, Split VCN-Good/Compute-Bad, Split Compute-Good/VCN-Bad) + GL2 cross-CS/VCN eviction probe.
 - `src/igpu_inval_plan.c` — Surgical `GCR_CNTL` invalidation matrix, `GL2_RANGE=2` range flush vs `ALL`, beneficial `GL2_DISCARD` on dead dirty scratch, and multi-ring parallel invalidation plans (Ring 0 work || Ring 1 flush).
-- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `14-invalidation-hazards-benefits-and-planning.md`).
+- `include/tailslayer/ts_x86_isa.h` & `scripts/gen_x86_isa_table.py` — Complete 2,646-form x86-64 ISA encoding table & C99 emitter extracted from `scarletnx/xspe` (zero mismatches).
+- `src/cpu_ud_pf_probe.c` — AMD `#UD`-before-`#PF` exception priority & JIT spurious `SIGILL`/`SIGSEGV` categorizer across all 2,646 `xspe` x86-64 forms (reg + mem, NX & `PROT_NONE`), exhaustive 1B/`0F`/`0F38`/`0F3A`/`8F`(XOP)/`VEX`/`EVEX` opcode-space audits, `REX+VEX/EVEX` prefix collisions, `>15B` `#GP`-before-`#PF`, and `0x66` near-branch `RIP16` truncation.
+- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `15-amd-ud-before-pf-and-jit-faults.md`).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -97,6 +99,9 @@ make all
 
 # Surgical GCR_CNTL invalidation hazards, GL2_DISCARD benefits & parallel ring plans
 ./build/gcc/igpu_inval_plan
+
+# AMD #UD-before-#PF & JIT spurious SIGILL/SIGSEGV categorizer (xspe x86-64 ISA)
+./build/gcc/cpu_ud_pf_probe [--section 1|2|3|all] [--page2 rw|none|both] [--csv] [--verbose]
 ```
 
 ## xspe `tools/xcc` additions
