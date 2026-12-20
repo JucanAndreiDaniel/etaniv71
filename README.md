@@ -13,7 +13,10 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 - `src/igpu_uarch.c` — GFX1103 microarchitecture, undocumented register/message audit (`HW_REG(0..63)`, `S_SENDMSG_RTN_B64(0x80..0x8F)`), ALU/VOPD/`s_delay_alu`/memory-hierarchy microbenchmarks, PM4 barrier costs, dispatch bubble-reducers, `PKT3_WAIT_REG_MEM` zero-ioctl doorbell, and submission-stride scaling (`K = 1..16384`, `N = 1..256`).
 - `src/igpu_pipe.c` — GFX1103 pipeline stall hierarchy (SALU, VALU, MUL32, TRANS SFU, FP64, WMMA, DPP16, `v_perm_b32`/`v_bfe_u32`/`v_sad_u32`, LDS bank conflicts), cross-unit hazards (`VALU->SALU`, `VALU->VCC->SALU`, `SALU->VALU`, `EXEC`, VGPR 4-bank conflicts, branches), multi-wave occupancy hiding (`1..16` waves), undocumented `VOPD` slot behavior, and zero-shader `PKT3_DMA_DATA` fill/copy accelerator.
 - `src/igpu_kmd_overhead.c` — Decomposes Linux `amdgpu` DRM kernel + Docker seccomp-bpf submission overhead into syscall/ioctl baselines, `AMDGPU_CS` in-kernel time, per-BO `ttm_eu_reserve_buffers` scaling (`0..12` BOs), `drm_sched` dispatch latency, GPU exec, IRQ/`WAIT_CS` wakeup tail, cold 2 ms GFXOFF wakeup, and `COMPUTE` vs `GFX` rings.
-- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `06-xspe-cost-model-calibration.md`).
+- `src/igpu_ring_trap.c` — GFX1103 ring scheduling (1..16 IB chunks, multi-ctx, flags), userspace ring traps with dynamic `PKT3_INDIRECT_BUFFER` (`CHAIN=0` GFX IB2 / `CHAIN=1` Compute tail-chain), dual-ring ping-pong handoff, cross-ring trap isolation, `s_trap 1`, and MES per-queue watchdog ring reset costs (`--test-reset`).
+- `src/igpu_ib_sg.c` — IB-packet cached GL2 scatter/gather (`PKT3_DMA_DATA` `USING_L2` + `CP_SYNC=0` on GFX vs MEC, `PKT3_COPY_DATA` `TC_L2` ME & PFP isolated/overlapped, `PKT3_WRITE_DATA`, `PKT3_INDIRECT_BUFFER` cache policy) and full `4B..4096B x 1..256` IB-vs-shader crossover matrix.
+- `src/igpu_cache_waves.c` — Dynamic cache/uncached status switching (`AMDGPU_VA_OP_REPLACE` vs 0 ns Dual-VA BO aliasing), GFX1103 `MTYPE_UC` GL2-bypass / L0-hit verification, big-wave streaming & Hot-LUT+Stream speedup (`16..4096` waves), and two-phase producer->consumer cache transitions.
+- `docs/` — Fine-grained per-category documentation for `xspe` (`docs/README.md`, `01-dram-refresh-and-hedging.md` through `09-cache-status-big-wave-kernels.md`).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -65,6 +68,15 @@ make all
 # Linux amdgpu KMD + Docker seccomp submission overhead decomposition
 ./build/gcc/igpu_kmd_overhead
 ./build/xcc/igpu_kmd_overhead_standalone
+
+# GFX1103 ring trap, ring scheduling & MES per-queue ring reset suite
+./build/gcc/igpu_ring_trap [--test-reset]
+
+# GFX1103 IB-packet cached GL2 scatter/gather vs RDNA 3 shader crossover suite
+./build/gcc/igpu_ib_sg
+
+# GFX1103 dynamic cache/uncached status switching for big-wave kernels
+./build/gcc/igpu_cache_waves
 ```
 
 ## xspe `tools/xcc` additions
