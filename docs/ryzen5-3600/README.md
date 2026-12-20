@@ -19,10 +19,10 @@ differences as noise. Raw output is in [`results/`](results/).
 | `cpu_ud_pf_probe`, `cpu_rdpru_probe`, `cpu_rdpru_probe32` | Pass |
 | `igpu_probe` and all other `igpu_*` probes | **Not run, see below** |
 
-**Do not run the `igpu_*` probes on this system.** There is no AMD GPU or
-AMDGPU render node here (NVIDIA only). The probes target AMD GFX10/GFX11
-(`ts_igpu.h`) or emit RDNA 3 (GFX11) code (`ts_rdna3.h`), without a GPU
-generation guard.
+There is no AMD GPU or AMDGPU render node here (NVIDIA only), so the
+`igpu_*` probes have nothing to open. `igpu_probe` supports GFX9-GFX11 PM4;
+all probes that emit GFX11 shader code (`ts_rdna3.h`) now refuse to run unless
+the compute IP reports GC 11.x.
 
 ## 1. DRAM refresh (`trefi_probe`, 20M probes)
 

@@ -4,7 +4,7 @@
  * Zero external library dependencies (no libdrm, Mesa, Vulkan, or ROCm).
  * Compiles with both standard C99 compilers (gcc/clang) and xspe's tools/xcc.
  *
- * UAPI layouts, ioctl numbers, and GFX10/GFX11 compute PM4 packets follow
+ * UAPI layouts, ioctl numbers, and GFX9/GFX10/GFX11 compute PM4 packets follow
  * xspe's src/isa/rdna/kmd.lisp and src/isa/rdna/pm4.lisp (GPL-3.0-or-later)
  * and Linux uapi/drm/{drm,amdgpu_drm}.h (MIT).
  */
@@ -334,7 +334,7 @@ struct ts_amdgpu_info_device {
 
 #define TS_AMDGPU_IDS_FLAGS_FUSION 0x1ULL
 
-/* ---- GFX10/GFX11 Compute Ring PM4 constants ---- */
+/* ---- GFX9/GFX10/GFX11 Compute Ring PM4 constants ---- */
 
 #define TS_PM4_NOP               0x10u
 #define TS_PM4_DISPATCH_DIRECT   0x15u
@@ -382,6 +382,16 @@ struct ts_amdgpu_info_device {
 #define TS_GCR_ICACHE_INV  0x00000381u
 #define TS_GCR_GL2_WB_INV  0x0000C380u
 #define TS_GCR_ALL_INV     0x0000C381u
+
+/* GFX9 CP_COHER_CNTL cache values (xspe src/isa/rdna/pm4.lisp; Mesa gfx9.json
+ * / ac_cmdbuf_cp.c / ac_barrier.c). Bit 31 is the ME-only no-PFP-sync bit. */
+#define TS_GFX9_GCR_GL0_GL1_INV     0x88400000u
+#define TS_GFX9_GCR_ICACHE_INV      0xA8400000u
+#define TS_GFX9_GCR_GL2_WB          0x80040008u
+#define TS_GFX9_GCR_GL2_DISCARD_INV 0x80840000u
+#define TS_GFX9_GCR_GL2_RANGE       0x00000000u
+#define TS_GFX9_GCR_GL2_WB_INV      0x88C40000u
+#define TS_GFX9_GCR_ALL_INV         0xA8C40000u
 
 #define TS_SH_COMPUTE_START_X         0x204u
 #define TS_SH_COMPUTE_NUM_THREAD_X    0x207u
@@ -863,6 +873,41 @@ static inline void ts_pm4_acquire_mem(ts_pm4_ib_t *ib, uint32_t gcr_cntl)
     ts_pm4_emit(ib, gcr_cntl);
 }
 
+/* Map the GFX10/11 GCR_CNTL constants used by the probes to GFX9 CP_COHER_CNTL. */
+static inline uint32_t ts_pm4_gfx9_gcr_from_gfx10(uint32_t gcr)
+{
+    switch (gcr) {
+    case TS_GCR_GL0_GL1_INV: return TS_GFX9_GCR_GL0_GL1_INV;
+    case TS_GCR_ICACHE_INV:  return TS_GFX9_GCR_ICACHE_INV;
+    case TS_GCR_GL2_WB_INV:  return TS_GFX9_GCR_GL2_WB_INV;
+    case TS_GCR_ALL_INV:     return TS_GFX9_GCR_ALL_INV;
+    default:
+        /* Already a GFX9 CP_COHER_CNTL value (bit 31 set), or fall back to a
+         * conservative full invalidate rather than passing GFX10 bits through. */
+        return (gcr & (1u << 31)) ? gcr : TS_GFX9_GCR_ALL_INV;
+    }
+}
+
+/*
+ * Generation-aware PKT3_ACQUIRE_MEM:
+ *   GFX10/11/12: 7 body dwords, GCR_CNTL in dword 7 (count 6).
+ *   GFX9 (MEC):  6 body dwords, CP_COHER_CNTL in dword 1 (count 5), shader type = compute.
+ */
+static inline void ts_pm4_acquire_mem_gfx(ts_pm4_ib_t *ib, uint32_t gfx_major, uint32_t gcr_cntl)
+{
+    if (gfx_major >= 10u) {
+        ts_pm4_acquire_mem(ib, gcr_cntl);
+        return;
+    }
+    ts_pm4_emit(ib, ts_pm4_hdr(TS_PM4_ACQUIRE_MEM, 6u));
+    ts_pm4_emit(ib, ts_pm4_gfx9_gcr_from_gfx10(gcr_cntl));
+    ts_pm4_emit(ib, 0xFFFFFFFFu);
+    ts_pm4_emit(ib, 0x000000FFu);
+    ts_pm4_emit(ib, 0u);
+    ts_pm4_emit(ib, 0u);
+    ts_pm4_emit(ib, 0x0000000Au);
+}
+
 static inline void ts_pm4_release_ts(ts_pm4_ib_t *ib, uint64_t dst_va)
 {
     /* PKT3_RELEASE_MEM: BOTTOM_OF_PIPE_TS (40), EVENT_INDEX=5 (EOP), DATA_SEL=3 (GPU clock) */
@@ -1124,6 +1169,21 @@ static inline void ts_pm4_dispatch_w32(ts_pm4_ib_t *ib,
     ts_pm4_dispatch_w32_setup(ib, shader_va, kernarg_va, vgprs, local_x);
     ts_pm4_dispatch_w32_go(ib, workgroups);
     ts_pm4_cs_flush(ib);
+}
+
+/* Shader probes in this tree emit GFX11 (GC 11.x, RDNA 3) machine code. Refuse to
+ * submit them on any other generation rather than risk a GPU hang. */
+static inline int ts_igpu_require_gc_major(const ts_igpu_t *g, uint32_t major, const char *probe)
+{
+    uint32_t got_major = g->compute_ip.hw_ip_version_major;
+    uint32_t got_minor = g->compute_ip.hw_ip_version_minor;
+    if (got_major != major) {
+        fprintf(stderr,
+                "%s: refusing to run: requires GC %u.x (GFX11/RDNA 3 shaders), detected GC %u.%u\n",
+                probe, major, got_major, got_minor);
+        return -1;
+    }
+    return 0;
 }
 
 /* ---- Command submission & completion wait ---- */

@@ -7,7 +7,7 @@ treat small differences as noise on this live system. Raw output is in
 ## Platform
 
 - **CPU:** `AMD Ryzen 7 5825U with Radeon Graphics`, Zen 3 (Barcelo), family 25 model 80 stepping 0, microcode `0xa500011`, 8C/16T, L1d 32 KiB/core, L1i 32 KiB/core, L2 512 KiB/core, L3 16 MiB, TSC `1.996 GHz`
-- **GPU:** AMD Barcelo iGPU, PCI `1002:15e7`, `amdgpu` (`renderD128`); Vega-class GFX9
+- **GPU:** AMD Barcelo iGPU, PCI `1002:15e7`, `amdgpu` (`renderD128`); Vega-class GFX9 (gfx90c class)
 - **Memory:** 58 GiB RAM (live system with background services)
 - **Kernel:** Linux `6.18.52-production+truenas`, TrueNAS `27.0.0-RC.1`, governor `performance`, normal user (no root)
 - **Build:** static C99 binaries cross-built on the Ryzen 5 3600 system with `gcc 16.2.1`, staged in `/var/tmp` because `/home` and `/tmp` are mounted `noexec`. This system has no C compiler installed.
@@ -18,13 +18,15 @@ treat small differences as noise on this live system. Raw output is in
 | --- | --- |
 | `trefi_probe`, `hedged_read` | Pass (weak `tREFI` signal, see below) |
 | `cpu_ud_pf_probe`, `cpu_rdpru_probe`, `cpu_rdpru_probe32` | Pass |
-| `igpu_probe` and all other `igpu_*` probes | **Not run, see below** |
+| `igpu_probe` | **Not run:** `/dev/dri/renderD128` is `root:render` 0660 and the user is not in `render` (no passwordless sudo); GFX9 PM4 path now supported |
+| All other `igpu_*` probes | **Not run:** require GC 11.x (GFX11/RDNA 3 shader code) and refuse on GFX9 |
 
-**Do not run the `igpu_*` probes on this system as they are.** The Barcelo iGPU is
-a Vega-class (GFX9) part. `ts_igpu.h` targets GFX10/GFX11 PM4, and the other
-`igpu_*` probes include `ts_rdna3.h` which emits RDNA 3 (GFX11) machine code;
-they do not check the GPU generation first. Running them on GFX9 risks a GPU
-hang.
+The Barcelo iGPU is a Vega-class (GFX9) part. `igpu_probe` now has a GFX9
+`PKT3_ACQUIRE_MEM` path, so it could run on this GPU, but the render node is not
+accessible to the normal user account and no passwordless root access is
+available. Opening `/dev/dri/renderD128` returns `Permission denied`.
+The other `igpu_*` probes still submit GFX11 shader code (`ts_rdna3.h`) and now
+refuse to run unless the compute IP reports GC 11.x.
 
 ## 1. DRAM refresh (`trefi_probe`, 20M probes)
 

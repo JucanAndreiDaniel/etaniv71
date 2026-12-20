@@ -330,6 +330,10 @@ int main(void)
     print_docker_seccomp();
     if (ts_igpu_open(&g, NULL) != 0)
         return 1;
+    if (ts_igpu_require_gc_major(&g, 11u, "igpu_kmd_overhead") != 0) {
+        ts_igpu_close(&g);
+        return 1;
+    }
 
     int ib_bo = ts_igpu_bo_alloc(&g, 65536u, TS_AMDGPU_GEM_DOMAIN_GTT,
         TS_AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED | TS_AMDGPU_GEM_CREATE_VM_ALWAYS_VALID,

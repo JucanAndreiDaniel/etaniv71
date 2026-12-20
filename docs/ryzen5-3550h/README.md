@@ -1,12 +1,12 @@
 # Ryzen 5 3550H (Zen+, Picasso Vega + NVIDIA GTX 1050) Measurements
 
-First pass of the CPU probes on this Ryzen 5 3550H system. One run each, so treat small
-differences as noise. Raw output is in [`results/`](results/).
+First pass of the CPU and GPU probes on this Ryzen 5 3550H system. One run each, so treat
+small differences as noise. Raw output is in [`results/`](results/).
 
 ## Platform
 
 - **CPU:** `AMD Ryzen 5 3550H with Radeon Vega Mobile Gfx`, Zen+ (Picasso/Raven 2), family 23 model 24 stepping 1, microcode `0x8108109`, 4C/8T, L1d 32 KiB/core, L1i 64 KiB/core, L2 512 KiB/core, L3 4 MiB, TSC `2.096 GHz`
-- **GPU:** AMD Picasso Vega iGPU, PCI `1002:15d8`, `amdgpu`; NVIDIA GTX 1050, PCI `10de:1c91`, `nvidia`
+- **GPU:** AMD Picasso Vega iGPU, PCI `1002:15d8`, `amdgpu`, family 142, GC `9.0`, 8 CUs, wave64, compute rings `0xf`, IB align `32/32`, GPU clock counter `25.00 MHz` (`40 ns/tick`), `2048 MiB` VRAM (all CPU-visible), `6919 MiB` GTT; NVIDIA GTX 1050, PCI `10de:1c91`, `nvidia`
 - **Memory:** 13 GiB RAM
 - **Kernel:** Linux `7.3.9-1-cachyos`, CachyOS, governor `performance`, normal user (no root)
 - **Build:** static C99 binaries built on the Ryzen 5 3600 system with `gcc 16.2.1`
@@ -19,13 +19,15 @@ differences as noise. Raw output is in [`results/`](results/).
 | `cpu_ud_pf_probe` | Pass |
 | `cpu_rdpru_probe` | **Partial:** RDPRU is unsupported; probe hangs at the unguarded raw MPERF read in Section 2, captured with a 4 s timeout |
 | `cpu_rdpru_probe32` | Pass (complete unsupported-CPU characterization) |
-| `igpu_probe` and all other `igpu_*` probes | **Not run, see below** |
+| `igpu_probe` (GTT, VRAM, GTT uncached) | Pass, 0 mismatches (GFX9 PM4 path) |
+| All other `igpu_*` probes | **Refused:** require GC 11.x (GFX11/RDNA 3 shader code); no shader or PM4 submitted |
 
-**Do not run the `igpu_*` probes on this system as they are.** The AMD iGPU is
-a Picasso/Raven 2 Vega-class (GFX9) part. `ts_igpu.h` targets GFX10/GFX11, and
-the other `igpu_*` probes include `ts_rdna3.h` which emits RDNA 3 (GFX11)
-machine code; they do not check the GPU generation first. Running them on GFX9
-risks a GPU hang. The NVIDIA GPU is not an AMDGPU target either.
+`igpu_probe` supports GFX9-GFX11 PM4 directly. On GFX9 it emits the 6-body-dword
+`PKT3_ACQUIRE_MEM` packet with a GFX9 `CP_COHER_CNTL` value (`GL2_WB_INV` ->
+`0x88C40000`) instead of the GFX10+ 7-body-dword `GCR_CNTL` packet. All probes
+that submit GFX11 shader code (`ts_rdna3.h`) now refuse to run unless the compute
+IP reports GC 11.x, exiting before any BO allocation or command submission. The
+NVIDIA GPU is not an AMDGPU target.
 
 ## 1. DRAM refresh (`trefi_probe`, 20M probes)
 
@@ -82,3 +84,23 @@ in both single and hedged rows.
 - Prefixes in 32-bit mode: all forms (`NP`, `66`, `F3`, `F2`, `F0`, `67`, segments, VEX/EVEX) give `#UD` with poison untouched. The `40`/`41`/`48` bytes are 32-bit `INC`/`DEC` instructions and visibly modify `EAX`/`ECX` before the trailing `#UD` (for example `40 0F 01 FD` leaves `EAX=deadbef0`). 15 bytes gives `#UD`; 16 bytes gives `#GP` (`trap=13`).
 - Cross-page in 32-bit mode: splits 1/3 and 2/3 give `#PF` at `EIP+0` with poison untouched; split 3/3 gives `#UD` at `EIP+0` (the whole instruction is on the RX page and faults before the next page is fetched). The 16-byte prefix case gives `#PF` at splits 1..14 and `#GP` at 15/16.
 - Cross-cacheline in 32-bit mode: offsets 62 and 63 give `#UD`; `RDPRU;UD2` and `UD2;RDPRU` both report `#UD` at +0 with poison untouched because RDPRU itself faults immediately.
+
+## 5. iGPU PM4 writes (`igpu_probe`, 256 writes + flushes)
+
+Commands: `igpu_probe -d /dev/dri/renderD128`, `... --domain vram`, and
+`... --uncached` (500,000 CPU `clflush` probes).
+
+| Target | GPU time per write + flush | Host submit + wait | CPU `clflush` read: median | p99 | p99.9 |
+| --- | --- | --- | --- | --- | --- |
+| GTT | `6360.0 ns` | `2297.1 us` | `120.2 ns` | `320.6 ns` | `400.8 ns` |
+| VRAM | `6245.6 ns` | `2569.6 us` | `150.3 ns` | `330.6 ns` | `440.8 ns` |
+| GTT, `MTYPE_UC` | `6203.1 ns` | `2423.0 us` | `120.2 ns` | `320.6 ns` | `370.7 ns` |
+
+- All three runs passed with 0 mismatches, both for the magic/sentinel values and
+  all 256 direct PM4 writes.
+- The 25 MHz GPU clock counter has 40 ns ticks, so the EOP deltas are coarse
+  (about 40k ticks over 256 writes). The write+flush times are roughly 12x the
+  Steam Deck's ~530 ns; this single run does not isolate the cause.
+- CPU reads from VRAM have a median 25% higher than from GTT (150.3 vs
+  120.2 ns). Unlike the Deck, `MTYPE_UC` did not increase the measured GPU
+  write+flush time here.
