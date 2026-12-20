@@ -23,9 +23,9 @@ XCC_DIR = build/xcc
 
 default: gcc
 
-gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example
+gcc: $(GCC_DIR)/trefi_probe $(GCC_DIR)/hedged_read $(GCC_DIR)/tailslayer_example $(GCC_DIR)/igpu_probe
 
-xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example
+xcc: $(XCC_DIR)/trefi_probe $(XCC_DIR)/trefi_probe_standalone $(XCC_DIR)/hedged_read $(XCC_DIR)/tailslayer_example $(XCC_DIR)/igpu_probe $(XCC_DIR)/igpu_probe_standalone
 
 all: gcc xcc
 
@@ -41,6 +41,9 @@ $(GCC_DIR)/hedged_read: $(BENCH_SRCS) include/tailslayer/ts_hw.h | $(GCC_DIR)
 $(GCC_DIR)/tailslayer_example: src/tailslayer_example.c include/tailslayer/hedged_reader.h include/tailslayer/ts_hw.h | $(GCC_DIR)
 	$(CC) $(CFLAGS) src/tailslayer_example.c -o $@ -pthread
 
+$(GCC_DIR)/igpu_probe: src/igpu_probe.c include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(GCC_DIR)
+	$(CC) $(CFLAGS) src/igpu_probe.c -o $@ -lm
+
 $(XCC_DIR)/trefi_probe: src/trefi_probe.c include/tailslayer/ts_hw.h | $(XCC_DIR)
 	$(XCC) $(XCCFLAGS) src/trefi_probe.c -o $@ -lm
 
@@ -52,6 +55,12 @@ $(XCC_DIR)/hedged_read: $(BENCH_SRCS) include/tailslayer/ts_hw.h | $(XCC_DIR)
 
 $(XCC_DIR)/tailslayer_example: src/tailslayer_example.c include/tailslayer/hedged_reader.h include/tailslayer/ts_hw.h | $(XCC_DIR)
 	$(XCC) $(XCCFLAGS) src/tailslayer_example.c -o $@ -pthread
+
+$(XCC_DIR)/igpu_probe: src/igpu_probe.c include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) src/igpu_probe.c -o $@ -lm
+
+$(XCC_DIR)/igpu_probe_standalone: src/igpu_probe.c include/tailslayer/ts_igpu.h include/tailslayer/ts_hw.h | $(XCC_DIR)
+	$(XCC) $(XCCFLAGS) --standalone src/igpu_probe.c -o $@ -lm
 
 clean:
 	rm -rf build

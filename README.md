@@ -6,6 +6,8 @@ Minimal-dependency C99 translation of [LaurieWired/tailslayer](https://github.co
 
 - `include/tailslayer/ts_hw.h` — Hardware & OS primitives (`ts_clflush`, `ts_mfence`, `ts_lfence`, `ts_rdtsc_lfence`, `ts_rdtscp_lfence`, `ts_pin_to_core`, `ts_virt_to_phys`, `ts_calibrate_tsc_ghz`, Docker-safe `ts_alloc_dram_region`). Uses `_mm_clflush` / `_mm_lfence` / `_mm_mfence` / `__rdtsc` under `__xspe_cc__`, and inline asm on x86-64/AArch64 under gcc/clang.
 - `include/tailslayer/hedged_reader.h` — Raw C99 translation of `HedgedReader`, providing both a runtime-generic struct API (`ts_hedged_reader_t`) and a zero-overhead compile-time specialized generator macro (`TS_DEFINE_HEDGED_READER`).
+- `include/tailslayer/ts_igpu.h` — Zero-dependency direct AMD iGPU driver (raw Linux `amdgpu` DRM ioctls + GFX10/GFX11 compute-ring PM4 command builder: `PKT3_WRITE_DATA`, `PKT3_ACQUIRE_MEM`, `PKT3_RELEASE_MEM` EOP timestamps, `PKT3_DISPATCH_DIRECT`).
+- `src/igpu_probe.c` — Direct iGPU writer & DRAM buffer probe (submits PM4 compute-ring writes + EOP GPU clock timestamps to VRAM/GTT BOs and optionally runs CPU `clflush` latency probes on the mapped iGPU BO).
 - `src/trefi_probe.c` — Periodic DRAM refresh (`tREFI`) spike timing probe (no `<getopt.h>`, Docker hugepage fallback, plus `[1.5..16.0 us]` wide peak scan for DDR4/DDR5/LPDDR5).
 - `src/benchmark/` — Raw C99 translation of `discovery/benchmark/` (`app_config`, `stats`, `benchmark`, `main`).
 - `src/tailslayer_example.c` — Minimal example using `TS_DEFINE_HEDGED_READER`.
@@ -37,6 +39,10 @@ make all
 # HedgedReader library example
 ./build/gcc/tailslayer_example
 ./build/xcc/tailslayer_example
+
+# Direct iGPU PM4 writer & VRAM/GTT DRAM probe (zero libdrm/Mesa/Vulkan)
+./build/gcc/igpu_probe --domain vram --uncached --probes 500000 --core 2
+./build/xcc/igpu_probe_standalone --domain vram --uncached --probes 500000
 ```
 
 ## xspe `tools/xcc` additions
